@@ -1,0 +1,42 @@
+[package]
+name = "shackos"
+version = "0.1.0"
+authors = ["Şadan Özden"]
+edition = "2021"
+license = "MIT"
+resolver = "2"
+rust-version = "1.77"
+description = "Telsiz odası için dokunmatik işletim sistemi (Waveshare ESP32-S3-Touch-LCD-4.3)"
+
+[[bin]]
+name = "shackos"
+harness = false
+
+[profile.release]
+opt-level = 3
+debug = true
+
+[profile.dev]
+debug = true
+opt-level = "z"
+
+[dependencies]
+log = "0.4"
+anyhow = "1"
+esp-idf-svc = { version = "0.53", features = ["critical-section"] }
+embedded-graphics = "0.8"
+embedded-svc = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+embuild = "0.33"
+
+# shack.local adı için mDNS
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/mdns", version = "1.8" }
+
+# RGB LCD, PSRAM, SD kart ve sistem bilgisi için ek C bağlantıları (esp_idf_svc::sys::extra)
+[[package.metadata.esp-idf-sys.extra_components]]
+bindings_header = "src/extra_bindings.h"
+bindings_module = "extra"

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SHACK</title>
+<style>
+  :root { --bg:#0b0f17; --card:#151c28; --line:#263247; --tx:#e8eef8; --mu:#8494b2; --blue:#4d9bff; --amber:#f0b450; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--tx); font:15px/1.45 "Source Sans 3","Segoe UI",system-ui,sans-serif; }
+  main { max-width:860px; margin:0 auto; padding:20px 16px 60px; }
+  h1 { font-size:24px; margin:4px 0 2px; } .sub { color:var(--mu); margin-bottom:20px; }
+  section { background:var(--card); border-radius:12px; padding:16px 18px; margin-bottom:16px; }
+  h2 { font-size:13px; letter-spacing:1.5px; color:var(--mu); margin:0 0 12px; font-weight:600; }
+  label { display:block; color:var(--mu); font-size:13px; margin:8px 0 3px; }
+  input, select { width:100%; padding:9px 10px; border-radius:8px; border:1px solid var(--line); background:#0e141f; color:var(--tx); font:inherit; }
+  .row { display:flex; gap:12px; } .row > * { flex:1; }
+  button { margin-top:12px; padding:9px 16px; border:0; border-radius:8px; background:#2563c9; color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  button.ghost { background:#1c2535; } button.danger { background:#7a2a2a; }
+  .msg { color:var(--amber); margin-top:8px; min-height:1em; }
+  table { width:100%; border-collapse:collapse; } td { padding:7px 4px; border-bottom:1px solid var(--line); }
+  td.s { color:var(--mu); text-align:right; white-space:nowrap; } td.a { text-align:right; white-space:nowrap; width:1%; }
+  a { color:var(--blue); text-decoration:none; cursor:pointer; } .path { color:var(--amber); }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:4px 16px; } .kv span:nth-child(odd) { color:var(--mu); }
+  img { width:100%; border-radius:8px; display:block; margin-top:10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SHACK</h1>
+  <div class="sub" id="ver">ESP32-S3 shack computer</div>
+
+  <section>
+    <h2>STATUS</h2>
+    <div class="kv" id="st"></div>
+  </section>
+
+  <section>
+    <h2>SD CARD</h2>
+    <div>Folder: <span class="path" id="path">/sd</span></div>
+    <table id="files"></table>
+    <div class="row">
+      <input type="file" id="up" multiple>
+      <div style="flex:0 0 auto"><button onclick="upload()">Upload</button> <button class="ghost" onclick="mkdir()">New folder</button></div>
+    </div>
+    <div class="msg" id="fmsg"></div>
+  </section>
+
+  <section>
+    <h2>STATION</h2>
+    <div class="row">
+      <div><label>Callsign</label><input id="call" maxlength="12"></div>
+      <div><label>Grid locator</label><input id="grid" maxlength="8"></div>
+      <div><label>Time zone (minutes from UTC)</label><input id="tz" type="number" step="30"></div>
+    </div>
+    <button onclick="saveStation()">Save</button>
+    <div class="msg" id="smsg"></div>
+  </section>
+
+  <section>
+    <h2>WI-FI</h2>
+    <div class="row">
+      <div><label>Network</label><select id="ssid"></select></div>
+      <div><label>Password</label><input id="pass" type="password"></div>
+    </div>
+    <button onclick="saveWifi()">Save and restart</button>
+    <div class="msg" id="wmsg"></div>
+  </section>
+
+  <section>
+    <h2>SCREEN</h2>
+    <button class="ghost" onclick="shot()">Take screenshot</button>
+    <button class="danger" onclick="restart()">Restart</button>
+    <img id="shot" alt="">
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let cwd = '/sd';
+const human = b => b >= 1073741824 ? (b/1073741824).toFixed(1)+' GB' : b >= 1048576 ? (b/1048576).toFixed(1)+' MB' : b >= 1024 ? Math.round(b/1024)+' KB' : b+' B';
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function j(url, opt) { const r = await fetch(url, opt); const d = await r.json(); if (!r.ok || d.ok === false) throw new Error(d.error || r.status); return d; }
+
+async function status() {
+  const s = await j('/api/status');
+  $('ver').textContent = 'ShackOS ' + s.version;
+  const up = s.uptime, h = Math.floor(up/3600), m = Math.floor(up/60)%60;
+  const rows = [['Network', s.setup ? 'setup access point' : s.ssid], ['Address', s.ip], ['Signal', s.rssi + ' dBm'],
+    ['Uptime', h + ' h ' + m + ' min'], ['SD card', s.sd ? s.sd.name + ' · ' + human(s.free ?? s.sd.free) + ' free of ' + human(s.sd.total) : 'not mounted']];
+  $('st').innerHTML = rows.map(r => '<span>' + r[0] + '</span><span>' + esc(String(r[1])) + '</span>').join('');
+  if (!$('call').value) { $('call').value = s.call; $('grid').value = s.grid; $('tz').value = s.tz; }
+}
+
+async function ls(p) {
+  try {
+    const d = await j('/api/ls?path=' + encodeURIComponent(p));
+    cwd = d.path; $('path').textContent = cwd; $('fmsg').textContent = '';
+    d.items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
+    let h = '';
+    if (cwd !== '/sd') h += '<tr><td><a onclick="ls(\'' + cwd.replace(/\/[^/]*$/, '') + '\')">⬑ ..</a></td><td></td><td></td></tr>';
+    for (const it of d.items) {
+      const full = cwd + '/' + it.name, q = encodeURIComponent(full);
+      h += '<tr><td>' + (it.dir ? '📁 <a data-p="' + esc(full) + '" onclick="ls(this.dataset.p)">' + esc(it.name) + '</a>'
+        : '📄 <a href="/api/file?path=' + q + '">' + esc(it.name) + '</a>') + '</td>'
+        + '<td class="s">' + (it.dir ? '' : human(it.size)) + '</td>'
+        + '<td class="a"><a data-p="' + esc(full) + '" onclick="del(this.dataset.p)">delete</a></td></tr>';
+    }
+    $('files').innerHTML = h || '<tr><td style="color:var(--mu)">Empty folder</td></tr>';
+  } catch (e) { $('files').innerHTML = ''; $('fmsg').textContent = e.message; }
+}
+
+async function upload() {
+  const files = $('up').files;
+  for (const f of files) {
+    $('fmsg').textContent = 'Uploading ' + f.name + '…';
+    try { await j('/api/file?path=' + encodeURIComponent(cwd + '/' + f.name), { method: 'PUT', body: f }); }
+    catch (e) { $('fmsg').textContent = f.name + ': ' + e.message; return; }
+  }
+  $('up').value = ''; ls(cwd); status();
+}
+async function mkdir() {
+  const n = prompt('Folder name'); if (!n) return;
+  try { await j('/api/mkdir?path=' + encodeURIComponent(cwd + '/' + n), { method: 'POST' }); ls(cwd); } catch (e) { $('fmsg').textContent = e.message; }
+}
+async function del(p) {
+  if (!confirm('Delete ' + p + '?')) return;
+  try { await j('/api/file?path=' + encodeURIComponent(p), { method: 'DELETE' }); ls(cwd); status(); } catch (e) { $('fmsg').textContent = e.message; }
+}
+async function saveStation() {
+  try { await j('/api/station', { method: 'POST', body: JSON.stringify({ call: $('call').value, grid: $('grid').value, tz: parseInt($('tz').value) }) });
+    $('smsg').textContent = 'Saved.'; } catch (e) { $('smsg').textContent = e.message; }
+}
+async function saveWifi() {
+  try { await j('/api/wifi', { method: 'POST', body: JSON.stringify({ ssid: $('ssid').value, pass: $('pass').value }) });
+    $('wmsg').textContent = 'Saved. The device is restarting and will join the network.'; } catch (e) { $('wmsg').textContent = e.message; }
+}
+async function nets() {
+  const d = await j('/api/wifi');
+  $('ssid').innerHTML = d.networks.map(n => '<option>' + esc(n) + '</option>').join('');
+}
+function shot() { $('shot').src = '/api/screen.bmp?' + Date.now(); }
+async function restart() { if (confirm('Restart the device?')) { await fetch('/api/restart', { method: 'POST' }); } }
+
+status(); nets(); ls('/sd'); setInterval(status, 5000);
+</script>
+</body>
+</html>
