@@ -1,12 +1,12 @@
-﻿[package]
+[package]
 name = "efos"
-version = "0.2.1"
-authors = ["Åadan Ã–zden"]
+version = "0.3.0"
+authors = ["Şadan Özden"]
 edition = "2021"
 license = "MIT"
 resolver = "2"
 rust-version = "1.77"
-description = "EFOS (Efsane OS): telsiz odasÄ± iÃ§in dokunmatik iÅŸletim sistemi (Waveshare ESP32-S3-Touch-LCD-4.3)"
+description = "EFOS (Efsane OS): telsiz odası için dokunmatik işletim sistemi (Waveshare ESP32-S3-Touch-LCD-4.3)"
 
 [[bin]]
 name = "efos"
@@ -32,11 +32,21 @@ serde_json = "1"
 [build-dependencies]
 embuild = "0.33"
 
-# efos.local adÄ± iÃ§in mDNS
+# Radyo: USB hub üzerindeki USB ses kartı (USB Audio Class host)
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/usb_host_uac", version = "^1" }
+
+# Radyo: Espressif ses çözücüleri (MP3, AAC, FLAC)
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/esp_audio_codec", version = "2.6.2" }
+bindings_header = "src/radio/codec_bindings.h"
+bindings_module = "codec"
+
+# efos.local adı için mDNS
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/mdns", version = "1.8" }
 
-# RGB LCD, PSRAM, SD kart ve sistem bilgisi iÃ§in ek C baÄŸlantÄ±larÄ± (esp_idf_svc::sys::extra)
+# RGB LCD, PSRAM, SD kart ve sistem bilgisi için ek C bağlantıları (esp_idf_svc::sys::extra)
 [[package.metadata.esp-idf-sys.extra_components]]
 bindings_header = "src/extra_bindings.h"
 bindings_module = "extra"

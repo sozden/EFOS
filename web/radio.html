@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EFOS · Radio</title>
+<style>
+:root{--bg:#0e0d0b;--card:#181613;--line:#2a2621;--text:#ece6da;--mute:#9a9286;--amber:#ffc428;--amber-d:#3a2e10;--err:#ff6b5a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:20px;font-weight:600;margin:4px 0 16px;letter-spacing:.5px}
+h1 span{color:var(--amber)}
+h2{font-size:15px;font-weight:600;margin:0 0 12px;color:var(--mute);letter-spacing:.3px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+button,input,select{font:inherit;color:inherit}
+button{background:transparent;border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button:hover{border-color:var(--amber)}
+button.primary{background:var(--amber);color:#1a1405;border-color:var(--amber);font-weight:600}
+input,select{background:#0b0a09;border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
+input:focus,select:focus{outline:none;border-color:var(--amber)}
+.lcd{background:#000;border-radius:8px;padding:12px 14px;font-family:ui-monospace,Consolas,monospace;color:var(--amber)}
+.lcd .st{font-size:22px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lcd .ti{opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.5em}
+.lcd .info{font-size:12px;opacity:.55;display:flex;justify-content:space-between;gap:8px}
+.ctl{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.ctl input[type=range]{flex:1;min-width:140px;accent-color:var(--amber);padding:0;border:0;background:none}
+.row{display:grid;grid-template-columns:1fr 2fr auto;gap:8px}
+@media(max-width:600px){.row{grid-template-columns:1fr}}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;gap:8px;padding:8px;border-bottom:1px solid var(--line)}
+li:last-child{border-bottom:0}
+li.playing{background:var(--amber-d);border-radius:8px}
+li .n{color:var(--mute);width:2em;text-align:right;font-variant-numeric:tabular-nums}
+li .nm{flex:1;min-width:0}
+li .nm b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+li .nm small{display:block;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+li button{padding:4px 9px}
+li[draggable]{cursor:grab}
+li.over{outline:1px dashed var(--amber)}
+.mute{color:var(--mute);font-size:13px}
+.err{color:var(--err);font-size:13px;min-height:1em}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.hidden{display:none}
+canvas.lg{width:32px;height:32px;background:#1a1d24;border-radius:4px;flex:none;cursor:pointer}
+#edPrev{width:144px;height:144px;image-rendering:pixelated;background:#000;border-radius:8px;border:1px solid var(--line)}
+.ed{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.ed .col{flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px}
+</style>
+</head>
+<body>
+<main>
+<h1><span>●</span> EFOS · Radio</h1>
+
+<section id="setup" class="hidden">
+  <h2>Wi-Fi setup</h2>
+  <p class="mute">Choose the network the radio should join. After saving, EFOS restarts and shows its new IP address on the display.</p>
+</section>
+
+<section id="now">
+  <div class="lcd" style="display:flex;gap:14px;align-items:center">
+    <img id="cover" alt="" class="hidden" style="width:72px;height:72px;border-radius:6px;flex:none;object-fit:cover">
+    <div style="flex:1;min-width:0">
+      <div class="info"><span id="clk">--:--</span><span id="fmt">—</span><span id="sig"></span></div>
+      <div class="st" id="st">Select a station</div>
+      <div class="ti" id="ti"></div>
+    </div>
+  </div>
+  <div class="ctl">
+    <button id="prev" title="Previous">⏮</button>
+    <button id="toggle" class="primary">Play</button>
+    <button id="next" title="Next">⏭</button>
+    <span class="mute">Volume</span>
+    <input type="range" id="vol" min="0" max="100" step="1">
+    <span id="volv" style="width:2.5em;text-align:right">0</span>
+  </div>
+  <div class="ctl">
+    <span class="mute">Sleep</span>
+    <select id="sleep" style="width:auto">
+      <option value="0">Off</option>
+      <option value="15">15 min</option>
+      <option value="30">30 min</option>
+      <option value="60">60 min</option>
+      <option value="90">90 min</option>
+    </select>
+    <span class="mute" id="sleepLeft"></span>
+    <label class="mute" style="margin-left:auto;display:flex;align-items:center;gap:6px;cursor:pointer">
+      <input type="checkbox" id="lev" style="width:auto;accent-color:var(--amber)"> Volume leveling
+    </label>
+    <span class="mute" id="levDb" style="min-width:4.5em"></span>
+  </div>
+</section>
+
+<section>
+  <h2>Sound and display</h2>
+  <div class="ctl"><span class="mute" style="width:5.5em">Bass</span><input type="range" id="bass" min="-10" max="10" step="1"><span id="bassv" style="width:4em;text-align:right">0 dB</span></div>
+  <div class="ctl"><span class="mute" style="width:5.5em">Treble</span><input type="range" id="treble" min="-10" max="10" step="1"><span id="treblev" style="width:4em;text-align:right">0 dB</span></div>
+  <div class="ctl"><span class="mute" style="width:5.5em">Brightness</span><input type="range" id="bright" min="1" max="10" step="1"><span id="brightv" style="width:4em;text-align:right">7</span></div>
+  <div class="ctl">
+    <label class="mute" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="night" style="width:auto;accent-color:var(--amber)"> Night mode (dim display)</label>
+    <select id="nStart" style="width:auto"></select><span class="mute">to</span><select id="nEnd" style="width:auto"></select>
+  </div>
+  <div class="ctl">
+    <label class="mute" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="artOn" style="width:auto;accent-color:var(--amber)"> Album art (from iTunes) instead of the station logo</label>
+  </div>
+  <p class="mute">The same settings are in the radio's menu: hold the knob for 2 seconds.</p>
+</section>
+
+<section>
+  <h2>Stations</h2>
+  <ul id="list"></ul>
+  <p class="mute">Drag rows to reorder. Click the small image to change a station's logo.</p>
+</section>
+
+<section id="logoEd" class="hidden">
+  <h2>Logo: <span id="edName"></span></h2>
+  <div class="ed">
+    <canvas id="edPrev" width="160" height="160" style="border-radius:12px;background:#1a1d24"></canvas>
+    <div class="col">
+      <div style="display:flex;gap:8px"><input id="edUrl" placeholder="https://.../logo.png"><button id="edFetch">Fetch</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="edFind">Find on radio-browser</button>
+        <button id="edFileBtn">Choose file</button>
+        <input type="file" id="edFile" accept="image/*" class="hidden">
+      </div>
+      <label class="mute" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="edInv" style="width:auto"> White background (for transparent logos with dark lettering)</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="edSave" class="primary">Save</button>
+        <button id="edDel">Remove logo</button>
+        <button id="edClose">Close</button>
+      </div>
+      <div class="err" id="edErr"></div>
+    </div>
+  </div>
+  <p class="mute">The image is converted to 160×160 pixels in color, as shown in the preview. The Hi-Fi deck theme shows it next to the dot-matrix display.</p>
+</section>
+
+<section>
+  <h2 id="formTitle">Add station</h2>
+  <div class="row">
+    <input id="fName" placeholder="Station name" maxlength="64">
+    <input id="fUrl" placeholder="http://stream.example.com:8000/stream.mp3">
+    <button id="fSave" class="primary">Add</button>
+  </div>
+  <div class="err" id="fErr"></div>
+  <p class="mute">MP3, AAC and FLAC streams, .m3u / .pls playlists and HLS (.m3u8) streams with AAC or MP3 audio are supported.</p>
+</section>
+
+<section>
+  <h2>Find stations (radio-browser.info)</h2>
+  <div class="row">
+    <input id="sQ" placeholder="Name or genre (jazz, news...)">
+    <select id="sC">
+      <option value="">All countries</option>
+      <option value="TR" selected>Turkey</option>
+    </select>
+    <button id="sGo">Search</button>
+  </div>
+  <div class="err" id="sErr"></div>
+  <ul id="sRes"></ul>
+  <button id="sMore" class="hidden">More results</button>
+</section>
+
+<section>
+  <h2>Weather</h2>
+  <p class="mute" id="wxNow">Shown on the clock screen, alternating with the date. Data from Open-Meteo.</p>
+  <div class="row">
+    <input id="wxQ" placeholder="City (Istanbul, Ankara...)">
+    <span class="mute" id="wxLoc" style="align-self:center">No location set</span>
+    <button id="wxGo">Search</button>
+  </div>
+  <div class="err" id="wxErr"></div>
+  <ul id="wxRes"></ul>
+  <div class="tools">
+    <label class="mute" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="wxShow" style="width:auto;accent-color:var(--amber)"> Show on clock screen</label>
+    <button id="wxClear">Remove location</button>
+  </div>
+</section>
+
+<section>
+  <h2>Backup</h2>
+  <div class="tools">
+    <button id="exJson">Download JSON</button>
+    <button id="exM3u">Download M3U</button>
+    <button id="imBtn">Import from file</button>
+    <input type="file" id="imFile" accept=".json,.m3u,.m3u8,.txt" class="hidden">
+  </div>
+  <div class="err" id="imErr"></div>
+</section>
+
+<section>
+  <h2>Firmware update</h2>
+  <p class="mute">Installed version: <b id="ver">-</b>. Choose the new <code>efos.bin</code>; EFOS restarts when the upload finishes. If the new version fails to start, EFOS rolls back to the previous one.</p>
+  <div class="tools">
+    <input type="file" id="otaFile" accept=".bin" style="flex:1;min-width:200px">
+    <button id="otaGo">Upload</button>
+  </div>
+  <div style="height:8px;background:#0b0a09;border:1px solid var(--line);border-radius:6px;margin-top:12px;overflow:hidden"><div id="otaBar" style="height:100%;width:0;background:var(--amber)"></div></div>
+  <div class="err" id="otaErr"></div>
+</section>
+
+<section id="wifiSec">
+  <h2>Wi-Fi</h2>
+  <div class="row">
+    <select id="wSsid"></select>
+    <input id="wPass" type="password" placeholder="Password" maxlength="64">
+    <button id="wSave">Save</button>
+  </div>
+  <div class="err" id="wErr"></div>
+  <div class="tools"><button id="restart">Restart radio</button></div>
+</section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let stations = [], status = {}, editIdx = -1, volTimer = null, volDragging = false;
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+const cmd = (q) => api('/radio/api/cmd?' + q, { method: 'POST' }).then(refresh).catch(() => {});
+
+async function saveStations() {
+  await api('/radio/api/stations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(stations) });
+  renderList();
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+function renderList() {
+  const ul = $('list');
+  ul.innerHTML = '';
+  stations.forEach((s, i) => {
+    const li = document.createElement('li');
+    li.draggable = true;
+    li.dataset.i = i;
+    if (status.index === i && status.state !== 'stopped') li.className = 'playing';
+    li.innerHTML = `<span class="n">${i + 1}</span><canvas class="lg" width="64" height="64" data-a="logo" title="Logo"></canvas><span class="nm"><b>${esc(s.name)}</b><small>${esc(s.url)}</small></span>
+      <button data-a="play" title="Play">▶</button><button data-a="edit" title="Edit">✎</button><button data-a="del" title="Delete">✕</button>`;
+    ul.appendChild(li);
+  });
+  if (!stations.length) ul.innerHTML = '<li class="mute">No stations yet. Add one below or search for one.</li>';
+  loadRowLogos();
+}
+
+// ---- Logolar ----
+// Radyodaki anahtarla aynı: istasyon adresinin 32 bit FNV-1a özeti
+function logoKey(url) {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(url.trim())) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}
+// Logo: 160×160 RGB565 (küçük sonlu). Tuvale ölçekleyerek çizer; veri yoksa boş zemin.
+const LOGO = 160;
+const logoTmp = document.createElement('canvas'); logoTmp.width = logoTmp.height = LOGO;
+function drawLogo(canvas, data) {
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#1a1d24'; g.fillRect(0, 0, canvas.width, canvas.height);
+  if (!data || data.length !== LOGO * LOGO * 2) return;
+  const t = logoTmp.getContext('2d'), im = t.createImageData(LOGO, LOGO);
+  for (let i = 0; i < LOGO * LOGO; i++) {
+    const v = data[i * 2] | (data[i * 2 + 1] << 8);
+    im.data[i * 4] = ((v >> 11) & 31) * 255 / 31; im.data[i * 4 + 1] = ((v >> 5) & 63) * 255 / 63;
+    im.data[i * 4 + 2] = (v & 31) * 255 / 31; im.data[i * 4 + 3] = 255;
+  }
+  t.putImageData(im, 0, 0);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(logoTmp, 0, 0, canvas.width, canvas.height);
+}
+async function getLogo(url) {
+  const r = await fetch('/radio/api/logo?k=' + logoKey(url));
+  return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+}
+async function putLogo(url, data) {
+  await api('/radio/api/logo?k=' + logoKey(url), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: data || new Uint8Array(0) });
+}
+let logoLoadId = 0;
+async function loadRowLogos() {
+  const id = ++logoLoadId;   // liste yeniden çizilirse eski yüklemeyi bırak
+  for (const li of document.querySelectorAll('#list li[data-i]')) {
+    if (id !== logoLoadId) return;
+    const s = stations[+li.dataset.i];
+    try { drawLogo(li.querySelector('canvas'), await getLogo(s.url)); } catch (_) {}
+  }
+}
+// Resmi radyo üzerinden indir (CORS'a takılmadan pikselleri okuyabilmek için)
+function loadImage(src) {
+  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Couldn't open the image")); im.src = src; });
+}
+async function imageFromUrl(url) {
+  const r = await fetch('/radio/api/proxy?url=' + encodeURIComponent(url));
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "Couldn't download the image"); }
+  const u = URL.createObjectURL(await r.blob());
+  try { return await loadImage(u); } finally { setTimeout(() => URL.revokeObjectURL(u), 1000); }
+}
+// Resmi 160×160 RGB565'e çevirir (oran korunur, ortalanır). Saydam yerler panel
+// rengiyle ya da (white = true) beyazla doldurulur.
+function toLogo(img, white) {
+  const c = document.createElement('canvas'); c.width = c.height = LOGO;
+  const g = c.getContext('2d');
+  g.fillStyle = white ? '#ffffff' : '#1a1d24'; g.fillRect(0, 0, LOGO, LOGO);
+  const iw = img.naturalWidth || LOGO, ih = img.naturalHeight || LOGO, k = Math.min(LOGO / iw, LOGO / ih);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, (LOGO - iw * k) / 2, (LOGO - ih * k) / 2, iw * k, ih * k);
+  const d = g.getImageData(0, 0, LOGO, LOGO).data, out = new Uint8Array(LOGO * LOGO * 2);
+  for (let i = 0; i < LOGO * LOGO; i++) {
+    const v = ((d[i * 4] >> 3) << 11) | ((d[i * 4 + 1] >> 2) << 5) | (d[i * 4 + 2] >> 3);
+    out[i * 2] = v & 255; out[i * 2 + 1] = v >> 8;
+  }
+  return { data: out };
+}
+async function findFavicon(st) {
+  const base = 'https://de1.api.radio-browser.info/json/stations/';
+  const q = async u => (await fetch(u).then(r => r.json()).catch(() => [])).find(x => x.favicon);
+  const f = await q(base + 'byurl?url=' + encodeURIComponent(st.url)) || await q(base + 'byname/' + encodeURIComponent(st.name) + '?limit=10');
+  return f ? f.favicon : '';
+}
+
+// Logo düzenleyici
+let edIdx = -1, edImg = null, edData = null;
+function edRender() {
+  if (edImg) edData = toLogo(edImg, $('edInv').checked).data;
+  drawLogo($('edPrev'), edData);
+}
+async function edLoad(fn) {
+  $('edErr').textContent = 'Loading...';
+  try { edImg = await fn(); edRender(); $('edErr').textContent = ''; }
+  catch (e) { $('edErr').textContent = e.message; }
+}
+async function openLogoEditor(i) {
+  edIdx = i; edImg = null; $('edUrl').value = ''; $('edErr').textContent = ''; $('edInv').checked = false;
+  $('edName').textContent = stations[i].name;
+  $('logoEd').classList.remove('hidden'); $('logoEd').scrollIntoView({ behavior: 'smooth' });
+  edData = await getLogo(stations[i].url).catch(() => null); drawLogo($('edPrev'), edData);
+}
+$('edFetch').onclick = () => { const u = $('edUrl').value.trim(); if (!validUrl(u)) { $('edErr').textContent = 'The address must start with http:// or https://'; return; } edLoad(() => imageFromUrl(u)); };
+$('edFind').onclick = async () => {
+  $('edErr').textContent = 'Searching...';
+  const f = await findFavicon(stations[edIdx]);
+  if (!f) { $('edErr').textContent = 'No logo found on radio-browser for this station.'; return; }
+  $('edUrl').value = f; edLoad(() => imageFromUrl(f));
+};
+$('edFileBtn').onclick = () => $('edFile').click();
+$('edFile').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const u = URL.createObjectURL(f); edLoad(() => loadImage(u)); e.target.value = '';
+};
+$('edInv').onchange = edRender;
+$('edSave').onclick = async () => {
+  if (!edData) { $('edErr').textContent = 'Choose an image first.'; return; }
+  try { await putLogo(stations[edIdx].url, edData); $('edErr').textContent = 'Saved'; loadRowLogos(); }
+  catch (e) { $('edErr').textContent = e.message; }
+};
+$('edDel').onclick = async () => {
+  try { await putLogo(stations[edIdx].url, null); edData = null; edImg = null; drawLogo($('edPrev'), null); $('edErr').textContent = 'Logo removed'; loadRowLogos(); }
+  catch (e) { $('edErr').textContent = e.message; }
+};
+$('edClose').onclick = () => $('logoEd').classList.add('hidden');
+
+$('list').addEventListener('click', async e => {
+  const b = e.target.closest('button, canvas.lg'); if (!b) return;
+  const i = +b.closest('li').dataset.i;
+  if (b.dataset.a === 'logo') openLogoEditor(i);
+  if (b.dataset.a === 'play') cmd('c=play&i=' + i);
+  if (b.dataset.a === 'edit') {
+    editIdx = i; $('fName').value = stations[i].name; $('fUrl').value = stations[i].url;
+    $('formTitle').textContent = 'Edit station'; $('fSave').textContent = 'Save'; $('fName').focus();
+  }
+  if (b.dataset.a === 'del' && confirm(`Delete "${stations[i].name}"?`)) {
+    stations.splice(i, 1); await saveStations();
+  }
+});
+
+// Sürükle-bırak sıralama
+let dragFrom = -1;
+$('list').addEventListener('dragstart', e => { dragFrom = +e.target.dataset.i; });
+$('list').addEventListener('dragover', e => { e.preventDefault(); const li = e.target.closest('li'); document.querySelectorAll('li.over').forEach(x => x.classList.remove('over')); li && li.classList.add('over'); });
+$('list').addEventListener('drop', async e => {
+  e.preventDefault();
+  const li = e.target.closest('li'); if (!li || dragFrom < 0) return;
+  const to = +li.dataset.i;
+  if (to !== dragFrom) { const [m] = stations.splice(dragFrom, 1); stations.splice(to, 0, m); await saveStations(); }
+  dragFrom = -1;
+});
+
+function validUrl(u) { return /^https?:\/\/\S+$/i.test(u); }
+
+$('fSave').onclick = async () => {
+  const name = $('fName').value.trim(), url = $('fUrl').value.trim();
+  $('fErr').textContent = '';
+  if (!name) { $('fErr').textContent = 'Enter a name.'; return; }
+  if (!validUrl(url)) { $('fErr').textContent = 'The address must start with http:// or https://'; return; }
+  if (editIdx >= 0) stations[editIdx] = { name, url }; else stations.push({ name, url });
+  try { await saveStations(); } catch (e) { $('fErr').textContent = e.message; return; }
+  editIdx = -1; $('fName').value = ''; $('fUrl').value = '';
+  $('formTitle').textContent = 'Add station'; $('fSave').textContent = 'Add';
+};
+['fName', 'fUrl'].forEach(id => $(id).addEventListener('input', () => $('fErr').textContent = ''));
+
+// radio-browser.info araması (istek tarayıcıdan gider, radyoyu yormaz)
+// Ülke listesi radio-browser'dan (istasyon sayısıyla); Türkiye seçili kalır
+(async () => {
+  try {
+    const r = await fetch('https://de1.api.radio-browser.info/json/countries?order=name&hidebroken=true');
+    const list = (await r.json()).filter(c => c.iso_3166_1 && c.stationcount >= 5);
+    const sel = $('sC'), cur = sel.value;
+    sel.innerHTML = '<option value="">All countries</option>' + list.map(c =>
+      `<option value="${esc(c.iso_3166_1)}">${esc(c.name)} (${c.stationcount})</option>`).join('');
+    sel.value = cur || 'TR';
+  } catch (_) { /* liste alınamazsa Türkiye ve tüm ülkeler kalır */ }
+})();
+$('sC').addEventListener('change', () => $('sGo').click());
+
+let sOffset = 0;
+const PAGE = 40;
+$('sMore').onclick = () => search(true);
+$('sGo').onclick = () => search(false);
+async function search(more) {
+  const q = $('sQ').value.trim(), cc = $('sC').value;
+  if (!more) { sOffset = 0; $('sRes').innerHTML = '<li class="mute">Searching...</li>'; }
+  $('sErr').textContent = ''; $('sMore').classList.add('hidden');
+  const p = new URLSearchParams({ limit: PAGE, offset: sOffset, hidebroken: 'true', order: 'clickcount', reverse: 'true' });
+  if (q) p.set('name', q);
+  if (cc) p.set('countrycode', cc);
+  try {
+    const r = await fetch('https://de1.api.radio-browser.info/json/stations/search?' + p);
+    const raw = await r.json();
+    sOffset += raw.length;
+    // Yalnızca radyonun çözebildiği biçimler (OGG/Opus desteklenmiyor).
+    // HLS yayınlarında kodek çoğu zaman "UNKNOWN" görünür; onlar da gösterilir.
+    const ok = /^(mp3|aac|aac\+|flac)$/i;
+    const list = raw.filter(s => ok.test(s.codec) || (s.hls && !/ogg|opus/i.test(s.codec)));
+    if (!more) $('sRes').innerHTML = '';
+    if (raw.length === PAGE) $('sMore').classList.remove('hidden');
+    if (!list.length && !more) { $('sRes').innerHTML = '<li class="mute">No results.</li>'; return; }
+    list.forEach(s => {
+      const li = document.createElement('li');
+      const url = s.url_resolved || s.url;
+      li.innerHTML = `<span class="nm"><b>${esc(s.name.trim())}</b><small>${esc(s.codec)} · ${s.bitrate || '?'} kbps · ${esc(s.tags || '').slice(0, 60)}</small></span><button>Add</button>`;
+      li.querySelector('button').onclick = async ev => {
+        stations.push({ name: s.name.trim().slice(0, 64), url });
+        await saveStations(); ev.target.textContent = 'Added'; ev.target.disabled = true;
+        // Logosu varsa onu da ekle (olmazsa sessizce geç)
+        if (s.favicon) {
+          try { const img = await imageFromUrl(s.favicon); await putLogo(url, toLogo(img, false).data); loadRowLogos(); } catch (_) {}
+        }
+      };
+      $('sRes').appendChild(li);
+    });
+  } catch (e) { if (!more) $('sRes').innerHTML = ''; $('sErr').textContent = "Search failed. Check the internet connection."; }
+}
+$('sQ').addEventListener('keydown', e => { if (e.key === 'Enter') $('sGo').click(); });
+
+// Yedekleme
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$('exJson').onclick = () => download('radiotouch-stations.json', JSON.stringify(stations, null, 2), 'application/json');
+$('exM3u').onclick = () => download('radiotouch-stations.m3u', '#EXTM3U\n' + stations.map(s => `#EXTINF:-1,${s.name}\n${s.url}`).join('\n') + '\n', 'audio/x-mpegurl');
+$('imBtn').onclick = () => $('imFile').click();
+$('imFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const t = await f.text(); let list = [];
+  $('imErr').textContent = '';
+  try {
+    if (t.trim().startsWith('[')) list = JSON.parse(t).filter(s => s.name && validUrl(s.url)).map(s => ({ name: s.name, url: s.url }));
+    else {
+      let name = '';
+      for (const line of t.split(/\r?\n/)) {
+        if (line.startsWith('#EXTINF')) name = line.split(',').slice(1).join(',').trim();
+        else if (validUrl(line.trim())) { list.push({ name: name || line.trim(), url: line.trim() }); name = ''; }
+      }
+    }
+  } catch (_) { $('imErr').textContent = "Couldn't read the file."; return; }
+  if (!list.length) { $('imErr').textContent = 'No stations found in the file.'; return; }
+  const replace = confirm(`Found ${list.length} stations.\nOK: replace the current list\nCancel: append to it`);
+  stations = replace ? list : stations.concat(list);
+  try { await saveStations(); } catch (err) { $('imErr').textContent = err.message; }
+  e.target.value = '';
+};
+
+// Oynatıcı
+$('toggle').onclick = () => cmd('c=toggle');
+$('next').onclick = () => cmd('c=next');
+$('prev').onclick = () => cmd('c=prev');
+$('vol').addEventListener('input', e => {
+  volDragging = true; $('volv').textContent = e.target.value;
+  clearTimeout(volTimer);
+  volTimer = setTimeout(() => { cmd('c=volume&v=' + e.target.value); volDragging = false; }, 120);
+});
+
+$('sleep').onchange = e => { cmd('c=sleep&m=' + e.target.value); e.target.blur(); };
+$('lev').onchange = e => cmd('c=leveling&v=' + (e.target.checked ? 1 : 0));
+// Ton ve parlaklık: sürüklerken değeri göster, bırakınca (ya da kısa bekleyince) gönder
+const fmtDb = v => (v > 0 ? '+' : '') + v + ' dB';
+let sliderBusy = false, sliderTimer = null;
+function slider(id, show, send) {
+  $(id).addEventListener('input', e => {
+    sliderBusy = true; $(id + 'v').textContent = show(+e.target.value);
+    clearTimeout(sliderTimer);
+    sliderTimer = setTimeout(() => { send(); sliderBusy = false; }, 150);
+  });
+}
+const sendTone = () => cmd('c=tone&b=' + $('bass').value + '&t=' + $('treble').value);
+slider('bass', fmtDb, sendTone);
+slider('treble', fmtDb, sendTone);
+slider('bright', v => String(v), () => cmd('c=brightness&v=' + $('bright').value));
+$('wxShow').onchange = e => cmd('c=weathershow&v=' + (e.target.checked ? 1 : 0));
+$('artOn').onchange = e => cmd('c=art&v=' + (e.target.checked ? 1 : 0));
+// Gece modu saat seçimleri
+for (let h = 0; h < 24; h++) {
+  const t = String(h).padStart(2, '0') + ':00';
+  $('nStart').add(new Option(t, h)); $('nEnd').add(new Option(t, h));
+}
+$('nStart').value = 23; $('nEnd').value = 7;
+const sendNight = () => cmd('c=night&s=' + ($('night').checked ? $('nStart').value : 255) + '&e=' + $('nEnd').value);
+$('night').onchange = sendNight;
+$('nStart').onchange = e => { sendNight(); e.target.blur(); };
+$('nEnd').onchange = e => { sendNight(); e.target.blur(); };
+
+const stateText = { stopped: 'Stopped', connecting: 'Connecting...', buffering: 'Buffering', playing: '', error: 'Error' };
+async function refresh() {
+  try { status = await api('/radio/api/status'); } catch (_) { return; }
+  $('setup').classList.toggle('hidden', !status.setup);
+  $('ver').textContent = status.version || '-';
+  $('st').textContent = status.station || 'Select a station';
+  $('ti').textContent = status.state === 'error' ? status.error : (status.title || status.icy || stateText[status.state]);
+  const fmt = status.state === 'playing'
+    ? [status.codec, status.kbps ? status.kbps + ' kbps' : '', status.rate ? (status.rate / 1000) + ' kHz' : ''].filter(Boolean).join(' · ')
+    : (stateText[status.state] + (status.state === 'buffering' ? ' ' + status.buffer + '%' : ''));
+  $('fmt').textContent = fmt;
+  $('sig').textContent = status.setup ? 'Setup' : (status.rssi ? status.rssi + ' dBm' : '');
+  $('toggle').textContent = (status.state === 'stopped' || status.state === 'error') ? 'Play' : 'Stop';
+  if (!volDragging) { $('vol').value = status.volume; $('volv').textContent = status.volume; }
+  // Uyku zamanlayıcısı ve ses dengeleme
+  if (document.activeElement !== $('sleep')) {
+    const m = String(status.sleep_min || 0);
+    if (![...$('sleep').options].some(o => o.value === m)) { const o = document.createElement('option'); o.value = m; o.textContent = m + ' min'; $('sleep').appendChild(o); }
+    $('sleep').value = m;
+  }
+  $('sleepLeft').textContent = status.sleep != null ? Math.ceil(status.sleep / 60) + ' min left' : '';
+  $('lev').checked = !!status.leveling;
+  if (!sliderBusy) {
+    $('bass').value = status.bass; $('bassv').textContent = fmtDb(status.bass);
+    $('treble').value = status.treble; $('treblev').textContent = fmtDb(status.treble);
+    $('bright').value = status.brightness; $('brightv').textContent = status.brightness;
+  }
+  $('wxShow').checked = !!status.weather_show;
+  // Albüm kapağı (iTunes'tan daha büyük boyutu istenir)
+  const cover = status.art_url ? status.art_url.replace('100x100bb', '300x300bb') : '';
+  if ($('cover').dataset.src !== cover) {
+    $('cover').dataset.src = cover;
+    if (cover) $('cover').src = cover;
+    $('cover').classList.toggle('hidden', !cover);
+  }
+  $('artOn').checked = !!status.art;
+  // Gece modu
+  if (![$('nStart'), $('nEnd')].includes(document.activeElement)) {
+    const on = status.night_start !== 255;
+    $('night').checked = on;
+    if (on) $('nStart').value = status.night_start;
+    $('nEnd').value = status.night_end;
+    $('nStart').disabled = $('nEnd').disabled = !on;
+  }
+  const db = (status.level_db10 || 0) / 10;
+  $('levDb').textContent = status.leveling && status.state === 'playing' ? (db >= 0 ? '+' : '') + db.toFixed(1) + ' dB' : '';
+  const d = new Date(); $('clk').textContent = d.toTimeString().slice(0, 5);
+  document.querySelectorAll('#list li').forEach(li => li.classList.toggle('playing', +li.dataset.i === status.index && status.state !== 'stopped'));
+}
+
+async function loadWifi() {
+  try {
+    const w = await api('/api/wifi');
+    const sel = $('wSsid'); sel.innerHTML = '';
+    const names = w.networks.includes(w.ssid) || !w.ssid ? w.networks : [w.ssid, ...w.networks];
+    names.forEach(n => { const o = document.createElement('option'); o.textContent = n; o.selected = n === w.ssid; sel.appendChild(o); });
+    const o = document.createElement('option'); o.value = '__other'; o.textContent = 'Other network...'; sel.appendChild(o);
+  } catch (_) {}
+}
+$('wSave').onclick = async () => {
+  let ssid = $('wSsid').value;
+  if (ssid === '__other') ssid = (prompt('Network name (SSID):') || '').trim();
+  $('wErr').textContent = '';
+  if (!ssid) { $('wErr').textContent = 'Choose a network.'; return; }
+  try {
+    await api('/api/wifi', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ssid, pass: $('wPass').value }) });
+    $('wErr').textContent = 'Saved. The radio is restarting...';
+  } catch (e) { $('wErr').textContent = e.message; }
+};
+// Yazılım güncelleme (ilerleme için XMLHttpRequest)
+$('otaGo').onclick = () => {
+  const f = $('otaFile').files[0];
+  $('otaErr').textContent = '';
+  if (!f) { $('otaErr').textContent = 'Choose a .bin file first.'; return; }
+  if (f.size < 65536 || f.size > 4194304) { $('otaErr').textContent = "That file size isn't valid for a firmware image."; return; }
+  const x = new XMLHttpRequest();
+  x.open('POST', '/api/ota');
+  x.upload.onprogress = e => { if (e.lengthComputable) $('otaBar').style.width = (100 * e.loaded / e.total) + '%'; };
+  x.onload = () => {
+    let j = {}; try { j = JSON.parse(x.responseText); } catch (_) {}
+    if (x.status === 200) {
+      $('otaErr').textContent = 'Uploaded. The radio is restarting...';
+      const t0 = Date.now();
+      const wait = setInterval(async () => {
+        try { const s = await api('/radio/api/status'); clearInterval(wait); $('otaErr').textContent = 'Updated to version ' + s.version; $('ver').textContent = s.version; $('otaBar').style.width = '0'; }
+        catch (_) { if (Date.now() - t0 > 60000) { clearInterval(wait); $('otaErr').textContent = "Can't reach the radio. Check its display."; } }
+      }, 2000);
+    } else { $('otaErr').textContent = j.error || ('Error: HTTP ' + x.status); $('otaBar').style.width = '0'; }
+  };
+  x.onerror = () => { $('otaErr').textContent = 'Connection lost.'; $('otaBar').style.width = '0'; };
+  $('otaGo').disabled = true; x.onloadend = () => { $('otaGo').disabled = false; };
+  x.send(f);
+};
+$('otaFile').addEventListener('change', () => $('otaErr').textContent = '');
+
+// Hava durumu: şehir arama tarayıcıdan Open-Meteo geocoding ile, kayıt radyoya
+async function loadWeather() {
+  try {
+    const w = await api('/radio/api/weather');
+    $('wxLoc').textContent = w.location ? w.location.name : 'No location set';
+    $('wxClear').classList.toggle('hidden', !w.location);
+    if (w.now) {
+      const r = v => Math.round(v);
+      const range = w.now.min != null ? ` · Lo ${r(w.now.min)}° Hi ${r(w.now.max)}°` : '';
+      $('wxNow').textContent = `Now: ${r(w.now.temp)}°C, ${w.now.label}${range} · Wind ${r(w.now.wind)} km/h`;
+    } else if (w.location) {
+      $('wxNow').textContent = 'Fetching weather...';
+    }
+  } catch (_) {}
+}
+async function saveWeather(loc) {
+  $('wxErr').textContent = '';
+  try {
+    await api('/radio/api/weather', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(loc || {}) });
+    $('wxRes').innerHTML = '';
+    loadWeather();
+    setTimeout(loadWeather, 5000);
+  } catch (e) { $('wxErr').textContent = e.message; }
+}
+$('wxGo').onclick = async () => {
+  const q = $('wxQ').value.trim();
+  $('wxErr').textContent = ''; $('wxRes').innerHTML = '';
+  if (!q) { $('wxErr').textContent = 'Enter a city name.'; return; }
+  try {
+    const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=6&language=en&name=' + encodeURIComponent(q));
+    const j = await r.json();
+    if (!j.results || !j.results.length) { $('wxErr').textContent = "Couldn't find that place. Try another spelling."; return; }
+    j.results.forEach(p => {
+      const li = document.createElement('li');
+      const where = [p.admin1, p.country].filter(Boolean).join(', ');
+      li.innerHTML = '<span class="nm"><b></b><small></small></span><button>Use</button>';
+      li.querySelector('b').textContent = p.name;
+      li.querySelector('small').textContent = where;
+      li.querySelector('button').onclick = () => saveWeather({ name: p.name, lat: p.latitude, lon: p.longitude });
+      $('wxRes').appendChild(li);
+    });
+  } catch (e) { $('wxErr').textContent = "Couldn't reach the search service."; }
+};
+$('wxQ').addEventListener('keydown', e => { if (e.key === 'Enter') $('wxGo').click(); });
+$('wxQ').addEventListener('input', () => $('wxErr').textContent = '');
+$('wxClear').onclick = () => saveWeather(null);
+
+$('restart').onclick = () => { if (confirm('Restart the radio?')) api('/api/restart', { method: 'POST' }); };
+
+(async () => {
+  try { stations = await api('/radio/api/stations'); } catch (_) {}
+  await refresh(); renderList(); loadWifi(); loadWeather();
+  setInterval(refresh, 1500);
+})();
+</script>
+</body>
+</html>

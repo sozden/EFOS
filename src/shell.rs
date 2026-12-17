@@ -32,6 +32,8 @@ const INFO_R: Rect = Rect::new(460, 40, 310, 110);
 /// Alttan yukarı kaydırma: bu yükseklikten başlayan ve en az şu kadar yükselen hareket
 const SWIPE_ZONE: i32 = 440;
 const SWIPE_MIN: i32 = 60;
+/// Tam ekran uygulamalarda üstten aşağı kaydırmanın başlayabileceği şerit
+const TOP_ZONE: i32 = 36;
 /// Dokunma sayılması için en çok kayma
 const TAP_SLOP: i32 = 24;
 
@@ -103,8 +105,10 @@ impl Shell {
         self.cur = None;
         let mut app = (info.make)(info);
         self.sig_header.clear();
-        draw_header(fb, info.name, cx, &mut self.sig_header, true);
-        apps::clear(fb);
+        if !info.full {
+            draw_header(fb, info.name, cx, &mut self.sig_header, true);
+            apps::clear(fb);
+        }
         app.enter(fb, cx);
         self.cur = Some((idx, app));
     }
@@ -123,8 +127,9 @@ impl Shell {
     pub fn frame(&mut self, fb: &mut Framebuffer, cx: &Ctx) {
         match self.cur.as_mut() {
             Some((idx, app)) => {
-                let name = APPS[*idx].name;
-                draw_header(fb, name, cx, &mut self.sig_header, false);
+                if !APPS[*idx].full {
+                    draw_header(fb, APPS[*idx].name, cx, &mut self.sig_header, false);
+                }
                 app.tick(fb, cx);
             }
             None => self.home_frame(fb, cx),
@@ -142,7 +147,11 @@ impl Shell {
             Touch::Up(x, y) => {
                 self.last = (x, y);
                 if let Some((_, y0)) = self.down {
-                    if self.cur.is_some() && y0 >= SWIPE_ZONE && y0 - y >= SWIPE_MIN {
+                    // Tam ekran uygulamalarda üstten aşağı kaydırma da eve döndürür
+                    let full = self.cur.as_ref().is_some_and(|(i, _)| APPS[*i].full);
+                    let up = y0 >= SWIPE_ZONE && y0 - y >= SWIPE_MIN;
+                    let down = full && y0 < TOP_ZONE && y - y0 >= SWIPE_MIN;
+                    if self.cur.is_some() && (up || down) {
                         self.down = None;
                         self.go_home(fb);
                         return;
@@ -170,8 +179,9 @@ impl Shell {
     fn app_touch(&mut self, t: Touch, fb: &mut Framebuffer, cx: &Ctx) {
         // Başlıktaki ev tuşu (sol 72 piksel)
         let home_btn = Rect::new(0, 0, 72, HEADER);
+        let full = self.cur.as_ref().is_some_and(|(i, _)| APPS[*i].full);
         match t {
-            Touch::Down(x, y) if home_btn.hit(x, y) => {
+            Touch::Down(x, y) if !full && home_btn.hit(x, y) => {
                 self.header_pressed = true;
                 gfx::rrect(fb, 8, 5, 52, 34, 8, rgb(0x2b3a55));
                 icons::draw(fb, Icon::Home, 22, 10, 24, c::TX, 2.0);
@@ -307,7 +317,13 @@ impl Shell {
             NetMode::SetupAp => "Setup AP".into(),
             NetMode::Off => "Offline".into(),
         };
-        let sig = format!("{sd_txt}|{wifi_txt}|{}", net.mode == NetMode::Station);
+        // USB çipi: ses kartı takılı mı, radyo çalıyor mu
+        let (usb_txt, usb_ok) = match crate::radio::get() {
+            Some(r) if r.card.lock().unwrap().is_some() => (if r.playing() { "Radio on" } else { "USB audio" }, true),
+            Some(r) if r.playing() => ("Radio on", true),
+            _ => ("USB –", false),
+        };
+        let sig = format!("{sd_txt}|{wifi_txt}|{}|{usb_txt}", net.mode == NetMode::Station);
         if sig != self.sig_bar {
             self.sig_bar = sig;
             let base = &self.base;
@@ -324,7 +340,7 @@ impl Shell {
                 icons::draw(s, Icon::Wifi, x, 7, 20, col, 2.0);
                 x -= 14;
                 x = chip(s, x, &sd_txt, sd_ok);
-                chip(s, x - 10, "USB –", false);
+                chip(s, x - 10, usb_txt, usb_ok);
             });
         }
     }

@@ -16,6 +16,7 @@ mod logo;
 mod gfx;
 mod icons;
 mod lcd;
+mod radio;
 mod sd;
 mod shell;
 mod state;
@@ -84,6 +85,11 @@ fn main() -> anyhow::Result<()> {
         Err(e) => warn!("SD kart bağlanamadı: {e}"),
     }
 
+    // Radyo hizmeti (Radio Touch): USB ses kartı, akış, çözücü; çalma Play ile başlar
+    if let Err(e) = radio::start(nvs.clone()) {
+        warn!("Radyo hizmeti başlatılamadı: {e:#}");
+    }
+
     // Ana ekran katmanı (Wi-Fi bağlanırken hazırlansın diye önce)
     let mut shell = shell::Shell::new();
 
@@ -108,6 +114,7 @@ fn main() -> anyhow::Result<()> {
     let mut finger: Option<(i32, i32)> = None;
     let mut last_draw = Instant::now() - Duration::from_secs(1);
     let mut last_mem = Instant::now();
+    let mut last_sync = Instant::now();
     loop {
         // Uzaktan komutlar (web sayfası / testler)
         while let Ok(cmd) = rrx.try_recv() {
@@ -165,10 +172,25 @@ fn main() -> anyhow::Result<()> {
             shell.frame(&mut fb, &cx);
         }
 
+        if last_sync.elapsed() >= Duration::from_secs(1) {
+            last_sync = Instant::now();
+            radio::sync_net(&shared);
+        }
+
         if last_mem.elapsed() >= Duration::from_secs(60) {
             last_mem = Instant::now();
             let int = unsafe { esp_idf_svc::sys::extra::heap_caps_get_free_size(esp_idf_svc::sys::extra::MALLOC_CAP_INTERNAL) };
-            info!("Bellek: iç RAM {} KB boş, uygulama: {:?}", int / 1024, shell.current_id());
+            let (ps, big) = unsafe {
+                use esp_idf_svc::sys::extra::{heap_caps_get_free_size, heap_caps_get_largest_free_block, MALLOC_CAP_SPIRAM};
+                (heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM))
+            };
+            info!(
+                "Bellek: iç RAM {} KB boş, PSRAM {} KB boş (en büyük parça {} KB), uygulama: {:?}",
+                int / 1024,
+                ps / 1024,
+                big / 1024,
+                shell.current_id()
+            );
         }
         FreeRtos::delay_ms(10);
     }

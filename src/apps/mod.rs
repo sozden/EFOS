@@ -5,6 +5,7 @@
 pub mod clock;
 pub mod files;
 pub mod placeholder;
+pub mod radio;
 pub mod settings;
 pub mod system;
 
@@ -72,6 +73,8 @@ pub struct AppInfo {
     pub colors: (u32, u32),
     /// Bu aşamada hazır mı (değilse "yakında" ekranı açılır)
     pub ready: bool,
+    /// Tam ekran: kabuk başlık şeridi çizmez (dönüş kaydırmayla)
+    pub full: bool,
     pub make: fn(&'static AppInfo) -> Box<dyn App>,
 }
 
@@ -81,18 +84,18 @@ fn ph(i: &'static AppInfo) -> Box<dyn App> {
 
 /// Ana ekrandaki sıra
 pub static APPS: [AppInfo; 12] = [
-    AppInfo { id: "pan", name: "Panadapter", icon: Icon::Pan, colors: (0x2f7de0, 0x1c58b0), ready: false, make: ph },
-    AppInfo { id: "radio", name: "Radio", icon: Icon::Radio, colors: (0xe0632f, 0xb0421c), ready: false, make: ph },
-    AppInfo { id: "meters", name: "Meters", icon: Icon::Meter, colors: (0xd8a43a, 0xa87a1e), ready: false, make: ph },
-    AppInfo { id: "prop", name: "Propagation", icon: Icon::Globe, colors: (0x2fb08a, 0x1c8064), ready: false, make: ph },
-    AppInfo { id: "dx", name: "DX Cluster", icon: Icon::Dx, colors: (0x8a5ae0, 0x6236b0), ready: false, make: ph },
-    AppInfo { id: "ft8", name: "FT8 Log", icon: Icon::Ft8, colors: (0x3a9ab0, 0x1e7084), ready: false, make: ph },
-    AppInfo { id: "clock", name: "Clock", icon: Icon::Clock, colors: (0x5a6170, 0x3a404c), ready: true, make: |_| Box::new(clock::Clock::new()) },
-    AppInfo { id: "cw", name: "CW Trainer", icon: Icon::Key, colors: (0xc94a6e, 0x99304f), ready: false, make: ph },
-    AppInfo { id: "rfcalc", name: "RF Calc", icon: Icon::Calc, colors: (0x5a6170, 0x3a404c), ready: false, make: ph },
-    AppInfo { id: "files", name: "Files", icon: Icon::Folder, colors: (0xd8a43a, 0xa87a1e), ready: true, make: |_| Box::new(files::Files::new()) },
-    AppInfo { id: "settings", name: "Settings", icon: Icon::Gear, colors: (0x3e4656, 0x262c38), ready: true, make: |_| Box::new(settings::Settings::new()) },
-    AppInfo { id: "system", name: "System", icon: Icon::Chip, colors: (0x3e4656, 0x262c38), ready: true, make: |_| Box::new(system::System::new()) },
+    AppInfo { id: "pan", name: "Panadapter", icon: Icon::Pan, colors: (0x2f7de0, 0x1c58b0), ready: false, full: false, make: ph },
+    AppInfo { id: "radio", name: "Radio", icon: Icon::Radio, colors: (0xe0632f, 0xb0421c), ready: true, full: true, make: |_| Box::new(radio::RadioApp) },
+    AppInfo { id: "meters", name: "Meters", icon: Icon::Meter, colors: (0xd8a43a, 0xa87a1e), ready: false, full: false, make: ph },
+    AppInfo { id: "prop", name: "Propagation", icon: Icon::Globe, colors: (0x2fb08a, 0x1c8064), ready: false, full: false, make: ph },
+    AppInfo { id: "dx", name: "DX Cluster", icon: Icon::Dx, colors: (0x8a5ae0, 0x6236b0), ready: false, full: false, make: ph },
+    AppInfo { id: "ft8", name: "FT8 Log", icon: Icon::Ft8, colors: (0x3a9ab0, 0x1e7084), ready: false, full: false, make: ph },
+    AppInfo { id: "clock", name: "Clock", icon: Icon::Clock, colors: (0x5a6170, 0x3a404c), ready: true, full: false, make: |_| Box::new(clock::Clock::new()) },
+    AppInfo { id: "cw", name: "CW Trainer", icon: Icon::Key, colors: (0xc94a6e, 0x99304f), ready: false, full: false, make: ph },
+    AppInfo { id: "rfcalc", name: "RF Calc", icon: Icon::Calc, colors: (0x5a6170, 0x3a404c), ready: false, full: false, make: ph },
+    AppInfo { id: "files", name: "Files", icon: Icon::Folder, colors: (0xd8a43a, 0xa87a1e), ready: true, full: false, make: |_| Box::new(files::Files::new()) },
+    AppInfo { id: "settings", name: "Settings", icon: Icon::Gear, colors: (0x3e4656, 0x262c38), ready: true, full: false, make: |_| Box::new(settings::Settings::new()) },
+    AppInfo { id: "system", name: "System", icon: Icon::Chip, colors: (0x3e4656, 0x262c38), ready: true, full: false, make: |_| Box::new(system::System::new()) },
 ];
 
 /// Alt çubuktaki uygulamalar

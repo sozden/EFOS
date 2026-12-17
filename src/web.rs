@@ -134,8 +134,9 @@ struct StationForm {
 
 pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>) -> Result<EspHttpServer<'static>> {
     let mut server = EspHttpServer::new(&Configuration {
-        stack_size: 12 * 1024,
-        max_uri_handlers: 20,
+        // Radyo logosu aracı TLS el sıkışması yapar: yığın geniş
+        stack_size: 20 * 1024,
+        max_uri_handlers: 34,
         ..Default::default()
     })?;
     let remote = Arc::new(Mutex::new(remote));
@@ -351,15 +352,23 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
         for m in [0xF800u32, 0x07E0, 0x001F] {
             hdr.extend_from_slice(&m.to_le_bytes());
         }
+        // Ekranı kopyalamadan, çizim durdurulmuşken doğrudan gönder: 768 KB'lık
+        // tek parça kopya radyo açıkken PSRAM'de bulunamıyor (çökme)
+        struct Thaw;
+        impl Drop for Thaw {
+            fn drop(&mut self) {
+                crate::lcd::FREEZE.store(false, Ordering::SeqCst);
+            }
+        }
         crate::lcd::FREEZE.store(true, Ordering::SeqCst);
+        let _thaw = Thaw;
         std::thread::sleep(Duration::from_millis(60));
-        let snap: Vec<u16> = unsafe { core::slice::from_raw_parts(p, W * H) }.to_vec();
-        crate::lcd::FREEZE.store(false, Ordering::SeqCst);
+        let fbuf: &[u16] = unsafe { core::slice::from_raw_parts(p, W * H) };
         let mut resp = req.into_response(200, None, &[("Content-Type", "image/bmp")])?;
         resp.write_all(&hdr)?;
         let mut chunk = vec![0u8; W * 2 * 16];
         for y0 in (0..H).step_by(16) {
-            let src = &snap[y0 * W..(y0 + 16) * W];
+            let src = &fbuf[y0 * W..(y0 + 16) * W];
             for (i, v) in src.iter().enumerate() {
                 chunk[i * 2..i * 2 + 2].copy_from_slice(&v.to_le_bytes());
             }
@@ -418,6 +427,10 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
         })?;
     }
 
+    // Radyo sayfası ve API (/radio, /radio/api/...)
+    if let Some(r) = crate::radio::get() {
+        crate::radio::web::register(&mut server, r.shared.clone(), r.storage.clone(), r.sender())?;
+    }
     Ok(server)
 }
 
