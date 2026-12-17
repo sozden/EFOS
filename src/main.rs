@@ -1,4 +1,4 @@
-//! ShackOS — Waveshare ESP32-S3-Touch-LCD-4.3 için dokunmatik telsiz odası işletim sistemi.
+//! EFOS (Efsane OS) — Waveshare ESP32-S3-Touch-LCD-4.3 için dokunmatik telsiz odası işletim sistemi.
 //!
 //! Kabuk (shell.rs) ana ekranı ve uygulamalar arası geçişi yönetir; uygulamalar
 //! (apps/) açılırken oluşturulur, kapanınca belleklerini geri verir.
@@ -42,12 +42,12 @@ use log::{info, warn};
 use apps::{Ctx, Touch};
 use state::{NetMode, Remote, Shared};
 
-const HOSTNAME: &str = "shack";
+const HOSTNAME: &str = "efos";
 
 fn main() -> anyhow::Result<()> {
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
-    info!("ShackOS {} başlıyor", env!("CARGO_PKG_VERSION"));
+    info!("EFOS {} başlıyor", env!("CARGO_PKG_VERSION"));
     unsafe { esp_idf_svc::sys::vTaskPrioritySet(core::ptr::null_mut(), 4) };
 
     let p = Peripherals::take()?;
@@ -66,7 +66,8 @@ fn main() -> anyhow::Result<()> {
     }
     let mut fb = lcd::init()?;
     gfx::fill(&mut fb, 0, 0, lcd::W as i32, lcd::H as i32, gfx::rgb(0x0b0e15));
-    gfx::text_c(&mut fb, &fonts::F_B28, 400, 250, "SHACK", gfx::rgb(0xeef2f8));
+    gfx::text_c(&mut fb, &fonts::F_B28, 400, 240, "EFOS", gfx::rgb(0xeef2f8));
+    gfx::text_c(&mut fb, &fonts::F_R16, 400, 268, "Efsane OS", gfx::rgb(0xa9b8d0));
 
     let sysloop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?;
@@ -180,7 +181,7 @@ fn start_mdns() -> Option<esp_idf_svc::mdns::EspMdns> {
         }
     };
     let _ = mdns.set_hostname(HOSTNAME);
-    let _ = mdns.set_instance_name("SHACK");
+    let _ = mdns.set_instance_name("EFOS");
     let _ = mdns.add_service(None, "_http", "_tcp", 80, &[]);
     info!("mDNS: http://{HOSTNAME}.local");
     Some(mdns)

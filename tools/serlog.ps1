@@ -1,9 +1,9 @@
 ﻿# Kartı RESETLEMEDEN seri kaydı dosyaya yazar (DTR/RTS kapalı).
-# Kullanım: tools\serlog.ps1 -Port COM30 -Seconds 120 -Out D:\ShackOS\ser.log
+# Kullanım: tools\serlog.ps1 -Port COM30 -Seconds 120 -Out D:\EFOS\ser.log
 param(
-    [string]$Port = "COM30",
+    [string]$Port = "COM23",
     [int]$Seconds = 120,
-    [string]$Out = "D:\ShackOS\ser.log"
+    [string]$Out = "D:\EFOS\ser.log"
 )
 $sp = New-Object System.IO.Ports.SerialPort $Port, 115200, None, 8, One
 $sp.DtrEnable = $false

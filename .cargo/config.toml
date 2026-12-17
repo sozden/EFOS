@@ -1,7 +1,7 @@
 [build]
 target = "xtensa-esp32s3-espidf"
 # esp-idf-sys Windows'ta çok kısa bir çıktı yolu istiyor (uzun yol sınırı)
-target-dir = "D:/sob"
+target-dir = "D:/efb"
 
 [target.xtensa-esp32s3-espidf]
 linker = "ldproxy"

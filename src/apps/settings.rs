@@ -223,7 +223,7 @@ impl App for Settings {
         // Sistem
         let body = Rect::new(SYS.x + 8, SYS.y + 34, SYS.w - 16, B_RESTART.y - SYS.y - 40);
         self.strip.region(fb, body, c::CARD, |s, o| {
-            kv(s, SYS.x + 16, SYS.w - 32, SYS.y + 58 + o, "Firmware", &format!("ShackOS {}", env!("CARGO_PKG_VERSION")));
+            kv(s, SYS.x + 16, SYS.w - 32, SYS.y + 58 + o, "Firmware", &format!("EFOS {}", env!("CARGO_PKG_VERSION")));
         });
     }
 

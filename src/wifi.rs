@@ -15,7 +15,7 @@ use log::{info, warn};
 
 use crate::state::{NetMode, Shared};
 
-pub const SETUP_SSID: &str = "SHACK-Setup";
+pub const SETUP_SSID: &str = "EFOS-Setup";
 
 /// Açılışta taranan ağ adları (kurulum sayfasında listelenir)
 pub fn scanned() -> &'static Mutex<Vec<String>> {

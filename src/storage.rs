@@ -7,7 +7,7 @@ use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use log::info;
 
 // Değiştirilirse kayıtlı ayarlar kaybolur
-const NS: &str = "shackos";
+const NS: &str = "efos";
 const K_SSID: &str = "ssid";
 const K_PASS: &str = "pass";
 const K_TZ: &str = "tz";

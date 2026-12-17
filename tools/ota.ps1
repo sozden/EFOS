@@ -1,4 +1,4 @@
-﻿# ShackOS: derle, OTA imajını üret ve karta WiFi üzerinden yükle.
+﻿# EFOS: derle, OTA imajını üret ve karta WiFi üzerinden yükle.
 # Kullanım:  .\tools\ota.ps1 -Kart 192.168.1.60
 #            .\tools\ota.ps1 -Kart 192.168.1.60 -DerlemeYok
 param(
@@ -9,14 +9,16 @@ $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 . "$env:USERPROFILE\export-esp.ps1"
 
-$elf = "D:\sob\xtensa-esp32s3-espidf\release\shackos"
-$bin = "D:\sob\shackos.bin"
+$elf = "D:\efb\xtensa-esp32s3-espidf\release\efos"
+$bin = "D:\efb\efos.bin"
 
 if (-not $DerlemeYok) {
     cargo build --release
     if ($LASTEXITCODE -ne 0) { throw "Derleme başarısız" }
 }
-espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv $elf $bin
+# espflash bilgi satırlarını stderr'e yazar; Stop modunda bunlar hata sayılıyor
+$ErrorActionPreference = "Continue"
+espflash save-image --skip-update-check --chip esp32s3 --flash-size 16mb --partition-table partitions.csv $elf $bin
 if ($LASTEXITCODE -ne 0) { throw "İmaj üretilemedi" }
 
 # İlk denemede kart 4 MB'lık OTA bölümünü silerken bağlantı bazen sıfırlanıyor;

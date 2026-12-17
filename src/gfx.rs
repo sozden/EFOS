@@ -311,7 +311,7 @@ pub fn raster(f: &Font, s: &str) -> (usize, usize, Vec<u8>) {
 }
 
 // ---------------------------------------------------------------------------
-// ShackOS ekleri: renk geçişleri (titreşimli, RGB565'te bant oluşmasın),
+// EFOS ekleri: renk geçişleri (titreşimli, RGB565'te bant oluşmasın),
 // yarı saydam ve renk geçişli yuvarlak kutular, gölge.
 
 /// 4×4 Bayer eşikleri (0..15)

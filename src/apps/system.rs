@@ -77,7 +77,7 @@ impl App for System {
         unsafe { sys::esp_flash_get_size(core::ptr::null_mut(), &mut flash) };
 
         let left: Vec<(&str, String)> = vec![
-            ("Firmware", format!("ShackOS {}", env!("CARGO_PKG_VERSION"))),
+            ("Firmware", format!("EFOS {}", env!("CARGO_PKG_VERSION"))),
             ("Chip", self.chip.clone()),
             ("CPU", "240 MHz".into()),
             ("Flash", format!("{} MB", flash / 1048576)),

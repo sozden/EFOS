@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SHACK</title>
+<title>EFOS</title>
 <style>
   :root { --bg:#0b0f17; --card:#151c28; --line:#263247; --tx:#e8eef8; --mu:#8494b2; --blue:#4d9bff; --amber:#f0b450; }
   * { box-sizing:border-box; }
@@ -27,8 +27,8 @@
 </head>
 <body>
 <main>
-  <h1>SHACK</h1>
-  <div class="sub" id="ver">ESP32-S3 shack computer</div>
+  <h1>EFOS</h1>
+  <div class="sub" id="ver">Efsane OS · ESP32-S3</div>
 
   <section>
     <h2>STATUS</h2>
@@ -83,7 +83,7 @@ async function j(url, opt) { const r = await fetch(url, opt); const d = await r.
 
 async function status() {
   const s = await j('/api/status');
-  $('ver').textContent = 'ShackOS ' + s.version;
+  $('ver').textContent = 'EFOS ' + s.version;
   const up = s.uptime, h = Math.floor(up/3600), m = Math.floor(up/60)%60;
   const rows = [['Network', s.setup ? 'setup access point' : s.ssid], ['Address', s.ip], ['Signal', s.rssi + ' dBm'],
     ['Uptime', h + ' h ' + m + ' min'], ['SD card', s.sd ? s.sd.name + ' · ' + human(s.free ?? s.sd.free) + ' free of ' + human(s.sd.total) : 'not mounted']];

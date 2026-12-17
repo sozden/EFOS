@@ -274,7 +274,7 @@ impl Shell {
         let net = sh.net.lock().unwrap().clone();
         let rssi = sh.rssi.load(Relaxed);
         let (l1, l2) = match net.mode {
-            NetMode::Station => ("shack.local".to_string(), format!("{} · {} dBm", net.ip, rssi)),
+            NetMode::Station => ("efos.local".to_string(), format!("{} · {} dBm", net.ip, rssi)),
             NetMode::SetupAp => ("Setup mode".to_string(), format!("Join {} · {}", net.ssid, net.ip)),
             NetMode::Off => ("No network".to_string(), String::new()),
         };
@@ -387,7 +387,7 @@ fn build_home(fb: &mut Framebuffer) -> Vec<Slot> {
         }
     }
 
-    gfx::text(fb, &F_B16, 16, 23, "SHACK", HOME_FG);
+    gfx::text(fb, &F_B16, 16, 23, "EFOS", HOME_FG);
 
     let mut slots = Vec::new();
     for (i, a) in APPS.iter().enumerate() {

@@ -3,7 +3,7 @@ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 # CMake projesi derleme klasöründe çalıştığı için mutlak yol gerekiyor
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="D:/ShackOS/partitions.csv"
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="D:/EFOS/partitions.csv"
 
 # OTA: yeni yazılım ilk açılışta kendini "sağlam" işaretlemezse önceki sürüme dön
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

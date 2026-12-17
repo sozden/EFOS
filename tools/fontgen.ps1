@@ -1,4 +1,4 @@
-﻿# ShackOS: src/fonts.rs dosyasındaki yumuşatılmış (4 bit) fontları üretir (Radio Touch'tan).
+﻿# EFOS: src/fonts.rs dosyasındaki yumuşatılmış (4 bit) fontları üretir (Radio Touch'tan).
 # Kaynak: Source Sans Pro (SIL Open Font License 1.1), Windows ile gelir (C:\Windows\Fonts).
 # QRP DDS projesindeki tools/fontgen.ps1'den uyarlandı; çıktı Rust.
 #
