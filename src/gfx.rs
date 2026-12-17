@@ -409,3 +409,31 @@ pub fn tint(fb: &mut Framebuffer, x: i32, y: i32, w: i32, h: i32, c: u16, a: u32
         }
     }
 }
+
+/// tools/logo.ps1 biçimindeki saydam görüntüyü çizer:
+/// [w u16][h u16] + piksel başına RGB565 (2 bayt, küçük uçlu) + alfa (1 bayt)
+pub fn blit_alpha(fb: &mut Framebuffer, x: i32, y: i32, img: &[u8]) {
+    let w = u16::from_le_bytes([img[0], img[1]]) as i32;
+    let h = u16::from_le_bytes([img[2], img[3]]) as i32;
+    let px = &img[4..];
+    for r in 0..h {
+        let yy = y + r;
+        if yy < 0 || yy >= fb.h as i32 {
+            continue;
+        }
+        for c in 0..w {
+            let xx = x + c;
+            if xx < 0 || xx >= W as i32 {
+                continue;
+            }
+            let i = ((r * w + c) * 3) as usize;
+            let a = px[i + 2] as u32;
+            if a == 0 {
+                continue;
+            }
+            let col = u16::from_le_bytes([px[i], px[i + 1]]);
+            let d = yy as usize * W + xx as usize;
+            fb.buf[d] = blend(fb.buf[d], col, a);
+        }
+    }
+}

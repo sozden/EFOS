@@ -387,7 +387,8 @@ fn build_home(fb: &mut Framebuffer) -> Vec<Slot> {
         }
     }
 
-    gfx::text(fb, &F_B16, 16, 23, "EFOS", HOME_FG);
+    gfx::blit_alpha(fb, 10, 8, crate::logo::SMALL);
+    gfx::text(fb, &F_B16, 44, 23, "EFOS", HOME_FG);
 
     let mut slots = Vec::new();
     for (i, a) in APPS.iter().enumerate() {

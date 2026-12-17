@@ -12,6 +12,7 @@
 mod apps;
 mod board;
 mod fonts;
+mod logo;
 mod gfx;
 mod icons;
 mod lcd;
@@ -66,8 +67,9 @@ fn main() -> anyhow::Result<()> {
     }
     let mut fb = lcd::init()?;
     gfx::fill(&mut fb, 0, 0, lcd::W as i32, lcd::H as i32, gfx::rgb(0x0b0e15));
-    gfx::text_c(&mut fb, &fonts::F_B28, 400, 240, "EFOS", gfx::rgb(0xeef2f8));
-    gfx::text_c(&mut fb, &fonts::F_R16, 400, 268, "Efsane OS", gfx::rgb(0xa9b8d0));
+    gfx::blit_alpha(&mut fb, 320, 110, logo::BIG);
+    gfx::text_c(&mut fb, &fonts::F_B28, 400, 320, "EFOS", gfx::rgb(0xeef2f8));
+    gfx::text_c(&mut fb, &fonts::F_R16, 400, 348, "Efsane OS", gfx::rgb(0xa9b8d0));
 
     let sysloop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?;

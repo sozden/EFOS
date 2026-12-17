@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>EFOS logo</title>
+<!-- EFOS logosu: kilim rozeti, altın kabartma (D). tools/logo.ps1 bunu Edge ile saydam PNG'ye çizer. -->
+<style>html,body{margin:0;background:transparent;overflow:hidden}svg{display:block}</style></head><body>
+<svg id="L" viewBox="-6 -6 112 112" width="160" height="160">
+  <defs>
+    <symbol id="p-out" viewBox="0 0 100 100" overflow="visible">
+      <path d="M50 6 L94 50 L50 94 L6 50 Z" fill="none" stroke-width="7" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="p-in" viewBox="0 0 100 100" overflow="visible">
+      <path d="M50 21 L79 50 L50 79 L21 50 Z" fill="none" stroke-width="2.8" stroke-dasharray="4.2 4.2"/>
+    </symbol>
+    <symbol id="p-horn" viewBox="0 0 100 100" overflow="visible">
+      <g fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M50 38 L42 30 H34 V38 H40"/><path d="M50 38 L58 30 H66 V38 H60"/>
+        <path d="M50 62 L42 70 H34 V62 H40"/><path d="M50 62 L58 70 H66 V62 H60"/>
+      </g>
+    </symbol>
+    <symbol id="p-eye" viewBox="0 0 100 100" overflow="visible">
+      <path d="M50 41 L59 50 L50 59 L41 50 Z" stroke="none"/>
+    </symbol>
+    <symbol id="M" viewBox="0 0 100 100" overflow="visible">
+      <use href="#p-out"/><use href="#p-in"/><use href="#p-horn"/><use href="#p-eye"/>
+    </symbol>
+    <linearGradient id="gGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff2c2"/><stop offset=".35" stop-color="#e9bf5e"/><stop offset=".65" stop-color="#b47d22"/><stop offset="1" stop-color="#f3d27f"/>
+    </linearGradient>
+    <filter id="bev" x="-20%" y="-20%" width="145%" height="150%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.3" result="b"/>
+      <feDiffuseLighting in="b" surfaceScale="3.5" diffuseConstant="1.25" lighting-color="#fff" result="d">
+        <feDistantLight azimuth="225" elevation="55"/>
+      </feDiffuseLighting>
+      <feComposite in="SourceGraphic" in2="d" operator="arithmetic" k1="1" result="shaded"/>
+      <feSpecularLighting in="b" surfaceScale="3.5" specularConstant="1" specularExponent="22" lighting-color="#fff" result="s">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </feSpecularLighting>
+      <feComposite in="s" in2="SourceAlpha" operator="in" result="s2"/>
+      <feComposite in="shaded" in2="s2" operator="arithmetic" k2="1" k3=".75" result="lit"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.8" result="sb"/>
+      <feOffset in="sb" dx="1.6" dy="2.8" result="so"/>
+      <feComponentTransfer in="so" result="sh"><feFuncA type="linear" slope=".55"/></feComponentTransfer>
+      <feMerge><feMergeNode in="sh"/><feMergeNode in="lit"/></feMerge>
+    </filter>
+  </defs>
+  <g filter="url(#bev)"><use href="#M" width="100" height="100" stroke="url(#gGold)" fill="url(#gGold)"/></g>
+</svg>
+<script>const n=parseInt(location.hash.slice(1))||160;const s=document.getElementById('L');s.setAttribute('width',n);s.setAttribute('height',n);</script>
+</body></html>
