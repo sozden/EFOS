@@ -15,7 +15,7 @@ use std::time::Instant;
 use crate::radio::fonts::*;
 use crate::radio::gfx::{self, blend, rgb, th};
 use crate::lcd::{Framebuffer, H, W};
-use crate::radio::spectrum::{BANDS, FINE};
+use crate::radio::spectrum::BANDS;
 use crate::radio::state::{Command, NetMode, PlayState, Shared};
 
 // ------------------------------------------------------------------ yerleşim
@@ -39,10 +39,11 @@ const VU_Y: i32 = 182;
 const VU_W: i32 = 180;
 const VU_H: i32 = 92;
 /// Şelale
-const WF_X: i32 = 20;
-const WF_Y: i32 = 288;
-const WF_W: usize = 760;
-const WF_H: usize = 108;
+// Şarkı paneli (eski şelale yeri)
+const NP_X: i32 = 18;
+const NP_Y: i32 = 286;
+const NP_W: i32 = 764;
+const NP_H: i32 = 112;
 /// Alt tuşlar
 const BT_Y: i32 = 412;
 const BT_H: i32 = 54;
@@ -66,6 +67,7 @@ const MUTED: u16 = rgb(0x8a93a3);
 #[derive(Clone, PartialEq, Default)]
 struct StaticKey {
     station: String,
+    icy: String,
     title: String,
     state: Option<u8>,
     art: usize,
@@ -90,9 +92,6 @@ pub struct Ui {
     bars: [f32; SP_BARS],
     peaks: [f32; SP_BARS],
     vu: [f32; 2],
-    /// Şelale halkası (WF_H satır × WF_W) ve en yeni satırın yeri
-    wf: Vec<u16>,
-    wf_top: usize,
     palette: [u16; 256],
     /// Çubuk renkleri (alttan üste)
     bar_rows: [u16; SP_H as usize],
@@ -131,8 +130,6 @@ impl Ui {
             bars: [0.0; SP_BARS],
             peaks: [0.0; SP_BARS],
             vu: [0.0; 2],
-            wf: vec![BG; WF_W * WF_H],
-            wf_top: 0,
             palette,
             bar_rows: [0; SP_H as usize],
             down: None,
@@ -187,13 +184,13 @@ impl Ui {
         }
         self.draw_spectrum();
         self.draw_vu();
-        self.draw_waterfall();
+        // Ses tarafı şelale satırları üretiyor; ekranda yok, birikmesin
+        self.shared.waterfall.lock().unwrap().clear();
         if full {
             fb.buf.copy_from_slice(self.back.buf);
         } else {
             gfx::copy_rect(fb, &self.back, SP_X, SP_Y, SP_W, SP_H);
             gfx::copy_rect(fb, &self.back, VU_X, VU_Y, VU_W, VU_H);
-            gfx::copy_rect(fb, &self.back, WF_X, WF_Y, WF_W as i32, WF_H as i32);
         }
     }
 
@@ -218,6 +215,7 @@ impl Ui {
         };
         let key = StaticKey {
             station: now.station.clone(),
+            icy: now.icy_name.clone(),
             title: now.title.clone(),
             state: Some(now.state as u8),
             art: art.as_ref().map_or(0, |a| Arc::as_ptr(&a.pixels) as usize),
@@ -284,8 +282,10 @@ impl Ui {
             Some((a, s)) => (a.trim().to_string(), s.trim().to_string()),
             None => (k.title.clone(), String::new()),
         };
-        gfx::text(b, &F_R22, INFO_X, 120, &gfx::fit(&F_R22, &artist, INFO_W), TEXT2);
-        gfx::text(b, &F_R18, INFO_X, 148, &gfx::fit(&F_R18, &song, INFO_W), MUTED);
+        // İstasyonun yayın adı (ICY), adla aynı değilse
+        if !k.icy.is_empty() && k.icy != k.station {
+            gfx::text(b, &F_R18, INFO_X, 116, &gfx::fit(&F_R18, &k.icy, INFO_W), MUTED);
+        }
         let state = match k.state {
             Some(s) if s == PlayState::Connecting as u8 => Some(("Connecting…", th::AM)),
             Some(s) if s == PlayState::Buffering as u8 => Some(("Buffering…", th::AM)),
@@ -295,15 +295,27 @@ impl Ui {
         };
         if let Some((s, c)) = state {
             let msg = if k.error.is_empty() { s.to_string() } else { format!("{s}: {}", k.error) };
-            gfx::text(b, &F_R14, INFO_X, 172, &gfx::fit(&F_R14, &msg, INFO_W), c);
+            gfx::text(b, &F_R14, INFO_X, 146, &gfx::fit(&F_R14, &msg, INFO_W), c);
         }
         if k.setup {
-            gfx::text(b, &F_R14, INFO_X, 172, "Wi-Fi setup: join \"RadioTouch-Setup\", open http://192.168.71.1", th::AM);
+            gfx::text(b, &F_R14, INFO_X, 146, "Wi-Fi setup: join \"EFOS-Setup\"", th::AM);
         }
 
         // --- Panellerin zeminleri ---
         gfx::rrect(b, VU_X, VU_Y, VU_W, VU_H, 10, PANEL);
-        gfx::rrect(b, WF_X - 2, WF_Y - 2, WF_W as i32 + 4, WF_H as i32 + 4, 6, PANEL);
+        // --- Çalan şarkı ---
+        gfx::rrect(b, NP_X, NP_Y, NP_W, NP_H, 12, PANEL);
+        gfx::rrect(b, NP_X + 12, NP_Y + 16, 4, NP_H - 32, 2, accent);
+        gfx::text(b, &F_B12, NP_X + 24, NP_Y + 26, "NOW PLAYING", accent);
+        let iw = NP_W - 48;
+        if artist.is_empty() {
+            gfx::text(b, &F_R18, NP_X + 24, NP_Y + 66, "No song information from this station", MUTED);
+        } else if song.is_empty() {
+            gfx::text(b, &F_B30, NP_X + 24, NP_Y + 72, &gfx::fit(&F_B30, &artist, iw), TEXT);
+        } else {
+            gfx::text(b, &F_B30, NP_X + 24, NP_Y + 66, &gfx::fit(&F_B30, &song, iw), TEXT);
+            gfx::text(b, &F_R22, NP_X + 24, NP_Y + 98, &gfx::fit(&F_R22, &artist, iw), TEXT2);
+        }
 
         // --- Alt tuşlar ---
         let pill = |b: &mut Framebuffer, (x, w): (i32, i32), c: u16| gfx::rrect(b, x, BT_Y, w, BT_H, BT_H / 2, c);
@@ -407,25 +419,6 @@ impl Ui {
                 };
                 gfx::fill(b, x0 + s * sw, y, sw - 2, 12, c);
             }
-        }
-    }
-
-    fn draw_waterfall(&mut self) {
-        let lines: Vec<[u8; FINE]> = self.shared.waterfall.lock().unwrap().drain(..).collect();
-        for line in lines {
-            self.wf_top = (self.wf_top + WF_H - 1) % WF_H;
-            let row = &mut self.wf[self.wf_top * WF_W..(self.wf_top + 1) * WF_W];
-            let px = WF_W / FINE; // 4
-            for (i, &v) in line.iter().enumerate() {
-                row[i * px..(i + 1) * px].fill(self.palette[v as usize]);
-            }
-        }
-        // Halkayı en yeni satır üstte olacak şekilde katmana yaz
-        let b = &mut self.back;
-        for r in 0..WF_H {
-            let src = ((self.wf_top + r) % WF_H) * WF_W;
-            let d = (WF_Y as usize + r) * W + WF_X as usize;
-            b.buf[d..d + WF_W].copy_from_slice(&self.wf[src..src + WF_W]);
         }
     }
 
