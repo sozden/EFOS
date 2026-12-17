@@ -168,9 +168,22 @@ pub struct Strip {
     pub layer: Framebuffer,
 }
 
+/// Kullanılmayan şerit tamponları. `Framebuffer::layer` belleği ömür boyu ayırır
+/// (geri vermez); uygulamalar her açılışta yeni şerit istediği için tamponlar
+/// burada saklanıp yeniden kullanılır. Yoksa her açılış ~680 KB PSRAM yitirir.
+static POOL: std::sync::Mutex<Vec<&'static mut [u16]>> = std::sync::Mutex::new(Vec::new());
+
 impl Strip {
     pub fn new(y0: i32, h: usize) -> Self {
-        Self { y0, layer: Framebuffer::layer(h, c::BG) }
+        let reused = {
+            let mut pool = POOL.lock().unwrap();
+            pool.iter().position(|b| b.len() == h * W).map(|i| pool.swap_remove(i))
+        };
+        let layer = match reused {
+            Some(buf) => Framebuffer { buf, h },
+            None => Framebuffer::layer(h, c::BG),
+        };
+        Self { y0, layer }
     }
 
     /// Şeridi ekrandaki yerinden doldurur (zemin kopyası), çizdirir, geri yazar.
@@ -266,5 +279,14 @@ pub fn tz_label(min: i32) -> String {
         format!("UTC{sign}{}", a / 60)
     } else {
         format!("UTC{sign}{}:{:02}", a / 60, a % 60)
+    }
+}
+
+impl Drop for Strip {
+    fn drop(&mut self) {
+        let buf = std::mem::take(&mut self.layer.buf);
+        if !buf.is_empty() {
+            POOL.lock().unwrap().push(buf);
+        }
     }
 }

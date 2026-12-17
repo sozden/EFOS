@@ -105,7 +105,7 @@ impl Files {
             match self.view {
                 Some(_) => String::new(),
                 None => {
-                    format!("{} items · {}", self.entries.len(), self.free)
+                    if sd::mounted() { format!("{} items · {}", self.entries.len(), self.free) } else { String::new() }
                 }
             }
         };
