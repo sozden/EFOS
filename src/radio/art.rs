@@ -17,7 +17,9 @@ use log::{info, warn};
 
 use crate::radio::state::{PlayState, Shared};
 
-const CACHE: usize = 24;
+// EFOS: her kapak ~100 KB PSRAM; Radio Touch'taki 24 kapak (2,4 MB) EFOS'ta
+// belleği ~15 şarkıda bitiriyordu
+const CACHE: usize = 4;
 const MAX_JSON: usize = 32 * 1024;
 const MAX_JPEG: usize = 96 * 1024;
 /// Ekrandaki kapak boyutu (piksel)
@@ -214,6 +216,9 @@ fn http_get(url: &str, max: usize) -> Result<(String, Vec<u8>)> {
         if body.len() + n > max {
             return Err(anyhow!("response too large"));
         }
+        if body.try_reserve(n).is_err() {
+            return Err(anyhow!("not enough memory"));
+        }
         body.extend_from_slice(&buf[..n]);
     }
     Ok((ctype, body))
@@ -327,7 +332,12 @@ pub fn jpeg_to_rgb565(jpeg: &[u8]) -> Result<(Vec<u16>, u16)> {
         return Err(anyhow!("unexpected size {}x{}", jd.width, jd.height));
     }
     ctx.w = w;
-    ctx.rgb = vec![0u8; w * h * 3];
+    let mut rgb = Vec::new();
+    if rgb.try_reserve_exact(w * h * 3).is_err() {
+        return Err(anyhow!("not enough memory for {w}x{h}"));
+    }
+    rgb.resize(w * h * 3, 0);
+    ctx.rgb = rgb;
     let r = unsafe { jd_decomp(&mut jd, jd_output, scale) };
     if r != 0 {
         return Err(anyhow!("jd_decomp error {r}"));

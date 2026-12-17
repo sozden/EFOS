@@ -15,10 +15,8 @@ use log::info;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::radio::logos;
 use crate::radio::state::{Command, PlayState, Shared, Station, MAX_STATIONS};
 use crate::radio::storage::Storage;
-use crate::radio::weather::Location;
 
 const INDEX_HTML: &str = include_str!("../../web/radio.html");
 // Renkli logo 51 200 bayt
@@ -185,7 +183,7 @@ pub fn register(
                 .collect();
             st.save_stations(&list)?;
             // Silinen istasyonların logolarını temizle
-            logos::prune(&list.iter().map(|s| s.url.as_str()).collect::<Vec<_>>());
+            // EFOS: istasyon logoları yok
             // Çalan istasyonun yeni listedeki yerini bul
             {
                 let mut now = sh.now.lock().unwrap();
@@ -219,10 +217,7 @@ pub fn register(
                     (Some(b), Some(t)) => Some(Command::SetTone(b as i32, t as i32)),
                     _ => None,
                 },
-                "weathershow" => num("v").map(|v| Command::SetWeatherShow(v != 0)),
-                "art" => num("v").map(|v| Command::SetArt(v != 0)),
                 // Tema: 0 = kapak, 1 = tuner, 2 = Hi-Fi deck
-                "theme" => num("v").map(|v| Command::SetView(crate::radio::state::View::from_u8(v.clamp(0, 2) as u8))),
                 // s=255: kapalı
                 "night" => match (num("s"), num("e")) {
                     (Some(s), Some(e)) if (0..=23).contains(&e) && (s == 255 || (0..=23).contains(&s)) => {
@@ -242,122 +237,6 @@ pub fn register(
         })?;
     }
 
-
-    // --- Hava durumu konumu ---
-    {
-        let sh = shared.clone();
-        server.fn_handler("/radio/api/weather", Method::Get, move |req| -> Result<()> {
-            let loc = sh.weather_loc.lock().unwrap().clone();
-            let now = sh.weather.lock().unwrap().clone().map(|w| {
-                json!({
-                    // f32 değil f64: serde_json'un f32 yazma yolu Xtensa LLVM'de
-                    // "Cannot select ... [-1.0, 1.0]" hatasıyla derlenmiyor (0.7.0'da bulundu)
-                    "temp": w.temp as f64,
-                    "code": w.code,
-                    "label": w.label(),
-                    "day": w.is_day,
-                    "min": if w.tmin.is_nan() { None } else { Some(w.tmin as f64) },
-                    "max": if w.tmax.is_nan() { None } else { Some(w.tmax as f64) },
-                    "wind": w.wind_kmh as f64,
-                    "age": w.updated.elapsed().as_secs(),
-                })
-            });
-            send_json(req, 200, &json!({ "location": loc, "now": now }))
-        })?;
-    }
-
-    {
-        let sh = shared.clone();
-        let st = storage.clone();
-        server.fn_handler("/radio/api/weather", Method::Post, move |mut req| -> Result<()> {
-            let body = read_body(&mut req)?;
-            // Boş gövde ya da {} = konumu sil
-            let loc: Option<Location> = if body.iter().all(|b| b.is_ascii_whitespace()) {
-                None
-            } else {
-                match serde_json::from_slice::<serde_json::Value>(&body) {
-                    Ok(v) if v.get("lat").is_none() => None,
-                    Ok(v) => match serde_json::from_value::<Location>(v) {
-                        Ok(l) => Some(l),
-                        Err(e) => return bad(req, &format!("invalid location: {e}")),
-                    },
-                    Err(e) => return bad(req, &format!("invalid location: {e}")),
-                }
-            };
-            let loc = loc.map(|l| Location {
-                name: l.name.trim().chars().take(48).collect(),
-                lat: l.lat,
-                lon: l.lon,
-            });
-            if let Some(l) = &loc {
-                if !(-90.0..=90.0).contains(&l.lat) || !(-180.0..=180.0).contains(&l.lon) {
-                    return bad(req, "coordinates out of range");
-                }
-            }
-            st.set_weather_location(loc.as_ref())?;
-            info!("Hava durumu konumu: {:?}", loc);
-            *sh.weather_loc.lock().unwrap() = loc;
-            sh.weather_gen.fetch_add(1, Ordering::Relaxed);
-            ok(req)
-        })?;
-    }
-
-    // --- İstasyon logoları ---
-    server.fn_handler("/radio/api/logo", Method::Get, |req| -> Result<()> {
-        let uri = req.uri().to_string();
-        let Some(key) = query(&uri, "k").and_then(logos::parse_key) else {
-            return bad(req, "key required");
-        };
-        match logos::load(key) {
-            Some(data) => {
-                req.into_response(
-                    200,
-                    None,
-                    &[("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store")],
-                )?
-                .write_all(&data)?;
-                Ok(())
-            }
-            None => send_json(req, 404, &json!({ "ok": false })),
-        }
-    })?;
-
-    {
-        let sh = shared.clone();
-        server.fn_handler("/radio/api/logo", Method::Post, move |mut req| -> Result<()> {
-            let uri = req.uri().to_string();
-            let Some(key) = query(&uri, "k").and_then(logos::parse_key) else {
-                return bad(req, "key required");
-            };
-            let body = read_body(&mut req)?;
-            if body.is_empty() {
-                logos::delete(key);
-            } else if let Err(e) = logos::save(key, &body) {
-                return bad(req, &format!("{e}"));
-            }
-            sh.logo_gen.fetch_add(1, Ordering::Relaxed);
-            ok(req)
-        })?;
-    }
-
-    // Logo resmini radyo indirir ve tarayıcıya aynı adresten verir; böylece
-    // tarayıcı başka sitedeki resmin piksellerini okuyabilir (CORS kısıtı).
-    // Yalnızca resim türleri ve en fazla 3 MB kabul edilir.
-    server.fn_handler("/radio/api/proxy", Method::Get, |req| -> Result<()> {
-        let uri = req.uri().to_string();
-        let url = query(&uri, "url").map(percent_decode).unwrap_or_default();
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return bad(req, "invalid address");
-        }
-        match fetch_image(&url) {
-            Ok((ctype, data)) => {
-                req.into_response(200, None, &[("Content-Type", ctype.as_str()), ("Cache-Control", "no-store")])?
-                    .write_all(&data)?;
-                Ok(())
-            }
-            Err(e) => send_json(req, 502, &json!({ "ok": false, "error": format!("{e}") })),
-        }
-    })?;
 
     info!("Radyo web sayfası: /radio");
     Ok(())
@@ -393,48 +272,6 @@ fn percent_decode(s: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
-}
-
-// Büyük PNG logolar (ör. SomaFM 400×400, ~610 KB) sığsın; geçici kopya PSRAM'de
-const PROXY_MAX: usize = 3 * 1024 * 1024;
-
-fn fetch_image(url: &str) -> Result<(String, Vec<u8>)> {
-    use esp_idf_svc::http::client::{Configuration as HttpConfig, EspHttpConnection, FollowRedirectsPolicy};
-    let mut conn = EspHttpConnection::new(&HttpConfig {
-        buffer_size: Some(4096),
-        buffer_size_tx: Some(1024),
-        timeout: Some(Duration::from_secs(10)),
-        follow_redirects_policy: FollowRedirectsPolicy::FollowAll,
-        crt_bundle_attach: Some(esp_idf_svc::sys::esp_crt_bundle_attach),
-        ..Default::default()
-    })?;
-    conn.initiate_request(esp_idf_svc::http::Method::Get, url, &[("User-Agent", "RadioTouch"), ("Accept", "image/*")])?;
-    conn.initiate_response()?;
-    let status = conn.status();
-    if !(200..300).contains(&status) {
-        return Err(anyhow!("HTTP {status}"));
-    }
-    let ctype = conn
-        .header("Content-Type")
-        .unwrap_or("application/octet-stream")
-        .to_ascii_lowercase();
-    // Bazı sunucular .ico için octet-stream döndürür; açıkça resim olmayanları reddet
-    if ctype.starts_with("text/") || ctype.contains("json") || ctype.contains("javascript") {
-        return Err(anyhow!("not an image ({ctype})"));
-    }
-    let mut data = Vec::new();
-    let mut buf = [0u8; 2048];
-    loop {
-        let n = conn.read(&mut buf).map_err(|e| anyhow!("read: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        if data.len() + n > PROXY_MAX {
-            return Err(anyhow!("image too large"));
-        }
-        data.extend_from_slice(&buf[..n]);
-    }
-    Ok((ctype, data))
 }
 
 fn receive_ota(req: &mut Req, len: usize, sh: &Shared) -> Result<()> {

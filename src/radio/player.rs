@@ -158,10 +158,11 @@ fn play(shared: &Arc<Shared>, pipe: &Arc<Pipe>, storage: &Storage, index: usize)
 
     let sh = shared.clone();
     let p = pipe.clone();
-    let res = std::thread::Builder::new()
-        .name("stream".into())
-        .stack_size(12 * 1024)
-        .spawn(move || stream::run(sh, p, session, st.url));
+    // EFOS: yığın PSRAM'de. İç RAM'de 12 KB'lık yığın, eski yayın görevi henüz
+    // kapanmadan yenisi açılınca yer bulamıyor ve kart çöküyordu.
+    let res = crate::task::spawn_psram(c"stream", 12 * 1024, 5, esp_idf_svc::hal::cpu::Core::Core0, move || {
+        stream::run(sh, p, session, st.url)
+    });
     if let Err(e) = res {
         error!("Yayın görevi başlatılamadı: {e}");
         shared.set_state(session, PlayState::Error);

@@ -2,7 +2,8 @@
 //! Radyo hizmeti: Radio Touch'ın akış, çözücü ve USB ses kartı kısmı.
 //!
 //! Açılışta başlar ve arka planda yaşar; Radio uygulaması kapansa da radyo
-//! çalmaya devam eder. Ekran tarafı (üç tema) `ui` içinde ve bir kez
+//! çalmaya devam eder. Sade sürüm: yalnız ana arayüz; tuner/deck temaları,
+//! kapak resmi, istasyon logoları ve hava durumu çıkarıldı. Ekran `ui` içinde ve bir kez
 //! oluşturulur (katmanları büyük; her açılışta yeniden ayırmak PSRAM sızdırır).
 //!
 //! Ayarlar Radio Touch'ın kendi NVS ad alanında ("radiotouch") kalır; böylece
@@ -11,7 +12,6 @@
 pub mod art;
 pub mod audio;
 pub mod decoder;
-pub mod dotfont;
 pub mod fonts;
 pub mod gfx;
 pub mod hls;
@@ -26,8 +26,6 @@ pub mod stream;
 pub mod text;
 pub mod tone;
 pub mod ui;
-pub mod ui_a;
-pub mod ui_c;
 pub mod usb;
 pub mod weather;
 pub mod web;
@@ -78,7 +76,8 @@ pub fn start(nvs: EspDefaultNvsPartition) -> Result<()> {
         let tone = |k| storage.u8_setting(k).map(|v| v as i32 - 64).unwrap_or(0);
         shared.bass_db.store(tone(K_BASS), Relaxed);
         shared.treble_db.store(tone(K_TREBLE), Relaxed);
-        shared.art_enabled.store(storage.u8_setting(storage::K_ART).unwrap_or(1) != 0, Relaxed);
+        shared.art_enabled.store(false, Relaxed);
+        shared.weather_show.store(false, Relaxed);
     }
     *shared.weather_loc.lock().unwrap() = storage.weather_location();
     info!("Radyo: {} istasyon", shared.stations.lock().unwrap().len());
@@ -87,9 +86,6 @@ pub fn start(nvs: EspDefaultNvsPartition) -> Result<()> {
     let speaker: SharedSpeaker = Arc::new(Mutex::new(None));
     let usb_rx = usb::start()?;
 
-    if let Err(e) = logos::mount() {
-        warn!("Logo deposu bağlanamadı: {e}");
-    }
 
     // Ses görevi: çekirdek 1, yüksek öncelik
     {
@@ -101,14 +97,7 @@ pub fn start(nvs: EspDefaultNvsPartition) -> Result<()> {
         let (sh, pp, st) = (shared.clone(), pipe.clone(), storage.clone());
         crate::task::spawn_psram(c"player", 8 * 1024, 5, Core::Core0, move || player::run(sh, pp, st, rx))?;
     }
-    {
-        let sh = shared.clone();
-        crate::task::spawn_psram(c"weather", 12 * 1024, 3, Core::Core0, move || weather::run(sh))?;
-    }
-    {
-        let sh = shared.clone();
-        crate::task::spawn_psram(c"art", 16 * 1024, 3, Core::Core0, move || art::run(sh))?;
-    }
+    // EFOS: kapak resmi, istasyon logoları ve hava durumu yok (bellek; sade arayüz)
 
     let r = Radio {
         shared,

@@ -16,9 +16,7 @@ use crate::radio::fonts::*;
 use crate::radio::gfx::{self, blend, rgb, th};
 use crate::lcd::{Framebuffer, H, W};
 use crate::radio::spectrum::{BANDS, FINE};
-use crate::radio::state::{Command, NetMode, PlayState, Shared, View};
-use crate::radio::ui_a::Tuner;
-use crate::radio::ui_c::Deck;
+use crate::radio::state::{Command, NetMode, PlayState, Shared};
 
 // ------------------------------------------------------------------ yerleşim
 
@@ -80,7 +78,7 @@ struct StaticKey {
     setup: bool,
     list_page: Option<usize>,
     error: String,
-    /// 0 = B (kapak), 1 = A (tuner), 2 = Hi-Fi deck (NVS "view" değeri)
+    /// EFOS'ta hep 0 (ana arayüz; tuner ve deck temaları çıkarıldı)
     theme: u8,
 }
 
@@ -102,10 +100,7 @@ pub struct Ui {
     down: Option<(u16, u16, Instant)>,
     last_pt: (u16, u16),
     dragging_volume: bool,
-    dragging_dial: bool,
     list_page: Option<usize>,
-    tuner: Tuner,
-    deck: Deck,
 }
 
 const LIST_ROWS: usize = 6;
@@ -143,10 +138,7 @@ impl Ui {
             down: None,
             last_pt: (0, 0),
             dragging_volume: false,
-            dragging_dial: false,
             list_page: None,
-            tuner: Tuner::new(),
-            deck: Deck::new(),
         };
         ui.set_accent(th::CY);
         ui
@@ -157,7 +149,6 @@ impl Ui {
         self.key = StaticKey { minute: -1, ..Default::default() };
         self.down = None;
         self.dragging_volume = false;
-        self.dragging_dial = false;
     }
 
     fn set_accent(&mut self, a: u16) {
@@ -186,32 +177,6 @@ impl Ui {
             return;
         }
         let full = key != self.key;
-        if key.theme == 1 || key.theme == 2 {
-            let deck = key.theme == 2;
-            if full {
-                self.key = key;
-                if deck {
-                    self.deck.draw_static(&mut self.back, &self.shared, local_hm());
-                } else {
-                    self.tuner.draw_static(&mut self.back, &self.shared, local_hm());
-                }
-            }
-            let mut rects = Vec::new();
-            if deck {
-                self.deck.draw_dynamic(&mut self.back, &self.shared, &mut rects);
-            } else {
-                self.tuner.draw_dynamic(&mut self.back, &self.shared, &mut rects);
-            }
-            self.shared.waterfall.lock().unwrap().clear();
-            if full {
-                fb.buf.copy_from_slice(self.back.buf);
-            } else {
-                for (x, y, w, h) in rects {
-                    gfx::copy_rect(fb, &self.back, x, y, w, h);
-                }
-            }
-            return;
-        }
         if full {
             let accent = art.as_ref().map_or(th::CY, |a| a.accent);
             if accent != self.accent {
@@ -265,7 +230,8 @@ impl Ui {
             setup: net.mode == NetMode::SetupAp,
             list_page: self.list_page,
             error: now.error.clone(),
-            theme: sh.view() as u8,
+            // EFOS: yalnız ana arayüz
+            theme: 0,
         };
         (key, art)
     }
@@ -488,13 +454,6 @@ impl Ui {
         gfx::tri(b, [(70, cy), (86, cy - 10), (86, cy + 10)], TEXT);
         gfx::rrect(b, 186, BT_Y, 150, BT_H, BT_H / 2, PANEL2);
         gfx::tri(b, [(286, cy), (270, cy - 10), (270, cy + 10)], TEXT);
-        let other = match self.key.theme {
-            1 => "Theme: Tuner",
-            2 => "Theme: Deck",
-            _ => "Theme: Cover",
-        };
-        gfx::rrect(b, 380, BT_Y, 200, BT_H, BT_H / 2, PANEL2);
-        gfx::text_c(b, &F_B16, 480, cy + 6, other, TEXT);
         gfx::rrect(b, 630, BT_Y, 150, BT_H, BT_H / 2, accent);
         gfx::text_c(b, &F_B16, 705, cy + 6, "Close", rgb(0x0b0e14));
     }
@@ -508,17 +467,6 @@ impl Ui {
             (Some(p), None) => {
                 self.down = Some((p.0, p.1, Instant::now()));
                 self.last_pt = p;
-                if self.list_page.is_none() && self.key.theme == 1 {
-                    self.dragging_dial = Tuner::in_dial(p.1 as i32);
-                    if self.dragging_dial {
-                        self.tuner.drag_start(p.0 as i32);
-                    }
-                    return None;
-                }
-                if self.list_page.is_none() && self.key.theme == 2 {
-                    self.dragging_volume = Deck::on_volume(p.0 as i32, p.1 as i32);
-                    return self.volume_at(p.0);
-                }
                 self.dragging_volume = self.list_page.is_none()
                     && (p.1 as i32) >= BT_Y - 10
                     && (p.0 as i32) >= VOL_X0 - 20
@@ -527,11 +475,6 @@ impl Ui {
             }
             (Some(p), Some(_)) => {
                 self.last_pt = p;
-                if self.dragging_dial {
-                    let n = self.shared.stations.lock().unwrap().len();
-                    self.tuner.drag_move(p.0 as i32, n);
-                    return None;
-                }
                 if self.dragging_volume {
                     self.volume_at(p.0)
                 } else {
@@ -544,37 +487,7 @@ impl Ui {
                 if std::mem::take(&mut self.dragging_volume) {
                     return None;
                 }
-                if std::mem::take(&mut self.dragging_dial) {
-                    let n = self.shared.stations.lock().unwrap().len();
-                    let cur = self.shared.now.lock().unwrap().index;
-                    return self.tuner.drag_end(n, cur);
-                }
                 let dx = x1 as i32 - x0 as i32;
-                if self.list_page.is_none() && self.key.theme == 2 {
-                    if (y0 as i32) < crate::radio::ui_c::VOL_Y - 30 && dx.abs() > 120 {
-                        return Some(if dx < 0 { Command::Next } else { Command::Prev });
-                    }
-                    return match Deck::tap(x0 as i32, y0 as i32) {
-                        Some(Some(cmd)) => Some(cmd),
-                        Some(None) => {
-                            let cur = self.shared.now.lock().unwrap().index.unwrap_or(0);
-                            self.list_page = Some(cur / PER_PAGE);
-                            None
-                        }
-                        None => None,
-                    };
-                }
-                if self.list_page.is_none() && self.key.theme == 1 {
-                    return match self.tuner.tap(x0 as i32, y0 as i32) {
-                        Some(Some(cmd)) => Some(cmd),
-                        Some(None) => {
-                            let cur = self.shared.now.lock().unwrap().index.unwrap_or(0);
-                            self.list_page = Some(cur / PER_PAGE);
-                            None
-                        }
-                        None => None,
-                    };
-                }
                 // Yatay kaydırma: istasyon değiştir
                 if self.list_page.is_none() && (y0 as i32) < BT_Y - 10 && dx.abs() > 120 {
                     return Some(if dx < 0 { Command::Next } else { Command::Prev });
@@ -589,11 +502,7 @@ impl Ui {
         if !self.dragging_volume {
             return None;
         }
-        let v = if self.key.theme == 2 {
-            Deck::volume_at(x as i32)
-        } else {
-            ((x as i32 - VOL_X0) * 100 / (VOL_X1 - VOL_X0)).clamp(0, 100) as u8
-        };
+        let v = ((x as i32 - VOL_X0) * 100 / (VOL_X1 - VOL_X0)).clamp(0, 100) as u8;
         (v != self.shared.volume()).then_some(Command::SetVolume(v))
     }
 
@@ -608,15 +517,6 @@ impl Ui {
                 self.list_page = Some((page + pages - 1) % pages);
             } else if in_bt((186, 150)) {
                 self.list_page = Some((page + 1) % pages);
-            } else if in_bt((380, 200)) {
-                self.list_page = None;
-                // Sırayla: kapak → tuner → deck → kapak
-                let v = match self.key.theme {
-                    0 => View::Analog,
-                    1 => View::Cassette,
-                    _ => View::HiFi,
-                };
-                return Some(Command::SetView(v));
             } else if (60..60 + LIST_ROWS as i32 * 58).contains(&y) {
                 let col = if x < 400 { 0 } else { 1 };
                 let row = ((y - 60) / 58) as usize;
