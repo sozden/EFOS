@@ -111,7 +111,8 @@ fn main() -> anyhow::Result<()> {
 
     // --- Wi-Fi ---
     let creds = storage.wifi();
-    let wifi = wifi::start(p.modem, sysloop, nvs, creds, &shared)?;
+    let fixed_host = storage.get_u32(wifi::K_IP_HOST).filter(|h| (1..=254).contains(h)).unwrap_or(0) as u8;
+    let wifi = wifi::start(p.modem, sysloop, nvs, creds, fixed_host, &shared)?;
     let station = shared.net.lock().unwrap().mode == NetMode::Station;
 
     let (rtx, rrx) = mpsc::channel::<Remote>();

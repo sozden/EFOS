@@ -65,6 +65,10 @@
       <div><label>Password</label><input id="pass" type="password"></div>
     </div>
     <button onclick="saveWifi()">Save and restart</button>
+    <div class="row" style="margin-top:12px">
+      <div><label>Fixed address: last number on this /24 network (empty = DHCP)</label><input id="iphost" type="number" min="0" max="254"></div>
+      <div style="flex:0 0 auto;align-self:end"><button class="ghost" onclick="saveIpHost()">Save and restart</button></div>
+    </div>
     <div class="msg" id="wmsg"></div>
   </section>
 
@@ -89,7 +93,7 @@ async function status() {
   const rows = [['Network', s.setup ? 'setup access point' : s.ssid], ['Address', s.ip], ['Signal', s.rssi + ' dBm'],
     ['Uptime', h + ' h ' + m + ' min'], ['SD card', s.sd ? s.sd.name + ' · ' + human(s.free ?? s.sd.free) + ' free of ' + human(s.sd.total) : 'not mounted']];
   $('st').innerHTML = rows.map(r => '<span>' + r[0] + '</span><span>' + esc(String(r[1])) + '</span>').join('');
-  if (!$('call').value) { $('call').value = s.call; $('grid').value = s.grid; $('tz').value = s.tz; }
+  if (!$('call').value) { $('call').value = s.call; $('grid').value = s.grid; $('tz').value = s.tz; $('iphost').value = s.ip_host || ''; }
 }
 
 async function ls(p) {
@@ -130,6 +134,11 @@ async function del(p) {
 async function saveStation() {
   try { await j('/api/station', { method: 'POST', body: JSON.stringify({ call: $('call').value, grid: $('grid').value, tz: parseInt($('tz').value) }) });
     $('smsg').textContent = 'Saved.'; } catch (e) { $('smsg').textContent = e.message; }
+}
+async function saveIpHost() {
+  const h = parseInt($('iphost').value || '0');
+  try { await j('/api/iphost', { method: 'POST', body: JSON.stringify({ host: h }) });
+    $('wmsg').textContent = h ? 'Saved. Restarting; the board will use address .' + h + ' on this network.' : 'Saved. Restarting with DHCP.'; } catch (e) { $('wmsg').textContent = e.message; }
 }
 async function saveWifi() {
   try { await j('/api/wifi', { method: 'POST', body: JSON.stringify({ ssid: $('ssid').value, pass: $('pass').value }) });

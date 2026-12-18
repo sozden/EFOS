@@ -786,7 +786,11 @@ mod audio {
             let iq_mode = IQ_MODE.load(Relaxed) && ch >= 2;
             // Panadapter açıkken FFT'ye de ver (kapalıyken belleği bırak)
             let pan = iq_mode && crate::dsp::ACTIVE.load(Relaxed);
-            if pan && fft.is_none() {
+            // Yer yoksa FFT kurulmaz (sonra yeniden denenir): ayırma hatası kartı çökertir
+            let room = unsafe {
+                esp_idf_svc::sys::heap_caps_get_largest_free_block(esp_idf_svc::sys::MALLOC_CAP_SPIRAM)
+            } >= 128 * 1024;
+            if pan && fft.is_none() && room {
                 fft = Some(crate::dsp::Analyzer::new());
                 zoom = 0; // aşağıda yeniden kurulsun
             } else if !pan && fft.is_some() {

@@ -17,13 +17,13 @@ use crate::state::{NetMode, Shared};
 
 pub const SETUP_SSID: &str = "EFOS-Setup";
 
-/// Sabit adresin son baytı: ağ 192.168.1.x ise kart hep 192.168.1.31 olur.
-/// DHCP ile bağlanılır, sonra aynı alt ağda bu adrese geçilir (ağ geçidi, maske,
-/// DNS DHCP'den alınır); böylece başka bir ağda da çalışır.
-const FIXED_HOST: u8 = 31;
+/// İsteğe bağlı sabit adres: NVS "ip_host" (1-254) ise DHCP ile bağlanılır, sonra
+/// aynı /24 alt ağda bu son bayta geçilir (ağ geçidi, maske, DNS DHCP'den alınır).
+/// 0 ya da yoksa yalnız DHCP. Web sayfasının Wi-Fi bölümünden ayarlanır.
+pub const K_IP_HOST: &str = "ip_host";
 
 /// DHCP'den gelen ağ bilgisiyle aynı alt ağda sabit adrese geç
-fn pin_ip(wifi: &Wifi) -> Option<std::net::Ipv4Addr> {
+fn pin_ip(wifi: &Wifi, host: u8) -> Option<std::net::Ipv4Addr> {
     use esp_idf_svc::handle::RawHandle;
     use esp_idf_svc::sys::*;
     let h = wifi.wifi().sta_netif().handle() as *mut esp_netif_t;
@@ -33,7 +33,7 @@ fn pin_ip(wifi: &Wifi) -> Option<std::net::Ipv4Addr> {
             return None;
         }
         let o = info.ip.addr.to_le_bytes();
-        let target = [o[0], o[1], o[2], FIXED_HOST];
+        let target = [o[0], o[1], o[2], host];
         if info.netmask.addr.to_le_bytes() != [255, 255, 255, 0] {
             warn!("Alt ağ /24 değil, sabit adres kullanılmıyor");
             return None;
@@ -76,6 +76,7 @@ pub fn start(
     sysloop: EspSystemEventLoop,
     nvs: EspDefaultNvsPartition,
     creds: Option<(String, String)>,
+    fixed_host: u8,
     shared: &Shared,
 ) -> Result<Wifi> {
     let mut wifi = BlockingWifi::wrap(EspWifi::new(modem, sysloop.clone(), Some(nvs))?, sysloop)?;
@@ -124,7 +125,7 @@ pub fn start(
             if wifi.connect().is_ok() && wifi.wait_netif_up().is_ok() {
                 let ip = wifi.wifi().sta_netif().get_ip_info()?.ip;
                 info!("Bağlandı, DHCP adresi: {ip}");
-                let ip = pin_ip(&wifi).unwrap_or(ip);
+                let ip = if fixed_host != 0 { pin_ip(&wifi, fixed_host).unwrap_or(ip) } else { ip };
                 // Güç tasarrufu kapalı: kart hep USB'den beslenir; açıkken yanıtlar
                 // işaret aralığını bekliyor (ping 300-1000 ms, ekran görüntüsü kopuyor)
                 let ps = unsafe { esp_idf_svc::sys::esp_wifi_set_ps(esp_idf_svc::sys::wifi_ps_type_t_WIFI_PS_NONE) };

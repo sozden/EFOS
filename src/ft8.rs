@@ -124,23 +124,30 @@ fn slot_buf() -> Option<Vec<i16>> {
     Some(v)
 }
 
+/// En çok bu kadar dilim tamponu yaşar (biri dolarken biri çözülür): 2 × 360 KB.
+/// Çözücü bitirdiği tamponu geri yollar; yeni tampon ancak sayı sınırın altındaysa ayrılır.
+const MAX_BUFS: usize = 2;
+/// Bu kadar süre ses gelmezse (FT8 dışı mod, QMX yok) tamponlar bırakılır
+const IDLE_FREE: Duration = Duration::from_secs(20);
+
 pub fn start() {
     let (tx, rx) = sync_channel::<(Vec<f32>, f64)>(64);
     let _ = TX.set(tx);
     let (jtx, jrx) = sync_channel::<Job>(1);
+    let (btx, brx) = sync_channel::<Vec<i16>>(MAX_BUFS);
     use esp_idf_svc::hal::cpu::Core;
     // Toplayıcı hiç beklememeli (öncelik 4); çözücü saniyeler sürer, düşük
     // öncelikte boşta kalan zamanı kullanır. monitor_process yığında ~30 KB ister.
     // EFOS: iç RAM dar, yığınlar PSRAM'de
-    let r1 = crate::task::spawn_psram(c"ft8_rx", 8 * 1024, 4, Core::Core1, move || collect(rx, jtx));
-    let r2 = crate::task::spawn_psram(c"ft8_dec", 48 * 1024, 2, Core::Core1, move || decoder(jrx));
+    let r1 = crate::task::spawn_psram(c"ft8_rx", 8 * 1024, 4, Core::Core1, move || collect(rx, jtx, brx));
+    let r2 = crate::task::spawn_psram(c"ft8_dec", 48 * 1024, 2, Core::Core1, move || decoder(jrx, btx));
     if let Err(e) = r1.and(r2) {
         warn!("FT8 görevleri başlatılamadı: {e}");
     }
 }
 
 /// Çözücü görevi: dilimleri sırayla çözer; öz testi de burada çalışır
-fn decoder(jobs: Receiver<Job>) {
+fn decoder(jobs: Receiver<Job>, back: SyncSender<Vec<i16>>) {
     if unsafe { c::ft8w_init(200.0, 3000.0) } != 0 {
         warn!("FT8 çözücü başlatılamadı (bellek?)");
         return;
@@ -153,21 +160,63 @@ fn decoder(jobs: Receiver<Job>) {
         }
         if let Ok((audio, slot)) = jobs.recv_timeout(Duration::from_millis(200)) {
             decode(&audio, block, &slot);
+            let _ = back.try_send(audio);
         }
     }
 }
 
 /// Toplayıcı görevi: sesi UTC dilimlerine böler, biten dilimi çözücüye verir
-fn collect(rx: Receiver<(Vec<f32>, f64)>, jobs: SyncSender<Job>) {
-    let mut buf: Vec<i16> = slot_buf().unwrap_or_default();
+fn collect(rx: Receiver<(Vec<f32>, f64)>, jobs: SyncSender<Job>, back: Receiver<Vec<i16>>) {
+    let mut buf: Vec<i16> = Vec::new();
     let mut cur_slot: Option<i64> = None;
     let mut valid = false;
+    // Elde bekleyen boş tamponlar ve yaşayan toplam tampon sayısı
+    let mut spare: Vec<Vec<i16>> = Vec::new();
+    let mut alive = 0usize;
+    let mut last_rx = std::time::Instant::now();
+
+    // Boş tampon: önce geri dönenler, sonra sınır içindeyse yeni ayırma
+    let mut take = |spare: &mut Vec<Vec<i16>>, alive: &mut usize| -> Option<Vec<i16>> {
+        while let Ok(mut b) = back.try_recv() {
+            b.clear();
+            spare.push(b);
+        }
+        if let Some(b) = spare.pop() {
+            return Some(b);
+        }
+        if *alive < MAX_BUFS {
+            let b = slot_buf()?;
+            *alive += 1;
+            return Some(b);
+        }
+        None
+    };
 
     loop {
         let (chunk, t_end) = match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(v) => v,
-            Err(_) => continue,
+            Err(_) => {
+                // Uzun süre ses yok: belleği geri ver (çözücüdeki tampon dönünce o da)
+                if last_rx.elapsed() >= IDLE_FREE && (buf.capacity() > 0 || !spare.is_empty()) {
+                    let mut freed = spare.len() + (buf.capacity() > 0) as usize;
+                    while back.try_recv().is_ok() {
+                        freed += 1;
+                    }
+                    alive = alive.saturating_sub(freed);
+                    spare.clear();
+                    buf = Vec::new();
+                    cur_slot = None;
+                    info!("FT8: ses yok, dilim tamponları bırakıldı");
+                } else if last_rx.elapsed() >= IDLE_FREE {
+                    // Çözücüden sonradan dönen tampon
+                    while back.try_recv().is_ok() {
+                        alive = alive.saturating_sub(1);
+                    }
+                }
+                continue;
+            }
         };
+        last_rx = std::time::Instant::now();
         if !ON.load(Ordering::Relaxed) {
             buf.clear();
             cur_slot = None;
@@ -184,14 +233,19 @@ fn collect(rx: Receiver<(Vec<f32>, f64)>, jobs: SyncSender<Job>) {
             // Biten dilimi çözücüye ver (çözücü hâlâ meşgulse bu dilim atlanır)
             if let Some(s) = cur_slot {
                 if valid && buf.len() as f64 >= MIN_AUDIO_S * RATE as f64 {
-                    match slot_buf() {
+                    match take(&mut spare, &mut alive) {
                         Some(fresh) => {
                             let full = core::mem::replace(&mut buf, fresh);
-                            if jobs.try_send((full, hhmmss(s as f64 * SLOT))).is_err() {
+                            if let Err(e) = jobs.try_send((full, hhmmss(s as f64 * SLOT))) {
                                 warn!("FT8: çözücü meşgul, dilim atlandı");
+                                let (mut b, _) = match e {
+                                    std::sync::mpsc::TrySendError::Full(j) | std::sync::mpsc::TrySendError::Disconnected(j) => j,
+                                };
+                                b.clear();
+                                spare.push(b);
                             }
                         }
-                        None => warn!("FT8: bellek yok, dilim atlandı"),
+                        None => warn!("FT8: çözücü meşgul ya da bellek yok, dilim atlandı"),
                     }
                 }
             }
@@ -201,7 +255,7 @@ fn collect(rx: Receiver<(Vec<f32>, f64)>, jobs: SyncSender<Job>) {
             let late = t_start - slot as f64 * SLOT;
             valid = late < 1.0;
             if buf.capacity() < RATE * 15 {
-                match slot_buf() {
+                match take(&mut spare, &mut alive) {
                     Some(b) => buf = b,
                     None => {
                         valid = false;

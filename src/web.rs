@@ -148,7 +148,7 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
     })?;
 
     {
-        let sh = shared.clone();
+        let (sh, st_ip) = (shared.clone(), storage.clone());
         server.fn_handler("/api/status", Method::Get, move |req| -> Result<()> {
             let net = sh.net.lock().unwrap().clone();
             let sdi = sh.sd.lock().unwrap().clone();
@@ -166,6 +166,7 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
                     "tz": sh.tz_min.load(Ordering::Relaxed),
                     "call": *sh.call.lock().unwrap(),
                     "grid": *sh.grid.lock().unwrap(),
+                    "ip_host": st_ip.get_u32(wifi::K_IP_HOST).unwrap_or(0),
                     "sd": sdi.filter(|_| sd::mounted()).map(|i| json!({"name": i.name, "total": i.total, "free": i.free})),
                     "ota": sh.ota.load(Ordering::Relaxed),
                 }),
@@ -238,6 +239,23 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
             }
             st.set_wifi(&form.ssid, &form.pass)?;
             info!("Wi-Fi ayarı kaydedildi: {}", form.ssid);
+            ok(req)?;
+            restart_later();
+            Ok(())
+        })?;
+    }
+
+    // Sabit adresin son baytı (0 = DHCP); yeniden başlatınca geçerli
+    {
+        let st = storage.clone();
+        server.fn_handler("/api/iphost", Method::Post, move |mut req| -> Result<()> {
+            let body = read_body(&mut req)?;
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            let Some(h) = v.get("host").and_then(|h| h.as_u64()).filter(|h| *h <= 254) else {
+                return bad(req, "host must be 0 (DHCP) or 1-254");
+            };
+            st.set_u32(wifi::K_IP_HOST, h as u32);
+            info!("Sabit adres son baytı: {h}");
             ok(req)?;
             restart_later();
             Ok(())
