@@ -9,7 +9,7 @@ use log::{error, info};
 
 use crate::radio::pipe::Pipe;
 use crate::radio::state::{Command, NowPlaying, PlayState, Shared, BRIGHTNESS_MAX, NIGHT_OFF, SLEEP_STEPS, TONE_MAX_DB};
-use crate::radio::storage::{Storage, K_ART, K_BASS, K_BRIGHTNESS, K_NIGHT_END, K_NIGHT_START, K_TREBLE, K_WSHOW};
+use crate::radio::storage::{Storage, K_BASS, K_BRIGHTNESS, K_NIGHT_END, K_NIGHT_START, K_TREBLE};
 use crate::radio::stream;
 
 pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, rx: Receiver<Command>) {
@@ -64,17 +64,6 @@ pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, rx: Rece
                         shared.treble_db.store(t, Ordering::Relaxed);
                         storage.set_u8_setting(K_BASS, (b + 64) as u8);
                         storage.set_u8_setting(K_TREBLE, (t + 64) as u8);
-                    }
-                    Command::SetWeatherShow(on) => {
-                        shared.weather_show.store(on, Ordering::Relaxed);
-                        storage.set_u8_setting(K_WSHOW, on as u8);
-                    }
-                    Command::SetArt(on) => {
-                        shared.art_enabled.store(on, Ordering::Relaxed);
-                        if !on {
-                            *shared.art.lock().unwrap() = None;
-                        }
-                        storage.set_u8_setting(K_ART, on as u8);
                     }
                     Command::SetNight(start, end) => {
                         let start = if start == NIGHT_OFF { NIGHT_OFF } else { start % 24 };
@@ -146,7 +135,6 @@ fn play(shared: &Arc<Shared>, pipe: &Arc<Pipe>, storage: &Storage, index: usize)
     let session = shared.session.fetch_add(1, Ordering::SeqCst) + 1;
     pipe.end();
     *shared.playing_since.lock().unwrap() = None;
-    *shared.art.lock().unwrap() = None;
     *shared.now.lock().unwrap() = NowPlaying {
         index: Some(index),
         station: st.name.clone(),
@@ -173,7 +161,6 @@ fn stop(shared: &Shared, pipe: &Pipe) {
     shared.session.fetch_add(1, Ordering::SeqCst);
     pipe.end();
     *shared.playing_since.lock().unwrap() = None;
-    *shared.art.lock().unwrap() = None;
     let mut now = shared.now.lock().unwrap();
     now.state = PlayState::Stopped;
     now.title.clear();

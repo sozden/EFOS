@@ -111,10 +111,6 @@ pub struct Shared {
     pub view: AtomicU8,
     /// OTA güncelleme ilerlemesi: 0 = yok, 1..=101 = %0..%100
     pub ota: AtomicU8,
-    /// Bir logo değiştiğinde artar; ekran logoyu yeniden okur
-    pub logo_gen: AtomicU32,
-    /// Bekleme (saat) ekranı gösteriliyor mu (kodlayıcı davranışı buna göre)
-    pub standby: AtomicBool,
     pub rssi: AtomicI32,
     /// Tampon doluluğu 0..=100
     pub buffer_pct: AtomicU8,
@@ -122,12 +118,6 @@ pub struct Shared {
     pub session: AtomicU32,
     /// Son ses değişikliği (ekranda ses çubuğunu kısa süre göstermek için)
     pub last_volume_change: Mutex<Option<Instant>>,
-    /// İstasyon listesi açıksa imleç ve son etkileşim zamanı
-    pub list_cursor: Mutex<Option<(usize, Instant)>>,
-    /// Hava durumu konumu ve son okuma; konum değişince weather_gen artar
-    pub weather_loc: Mutex<Option<crate::radio::weather::Location>>,
-    pub weather: Mutex<Option<crate::radio::weather::Weather>>,
-    pub weather_gen: AtomicU32,
     /// Uyku zamanlayıcısı: bitiş anı (esp_timer µs, 0 = kapalı) ve seçilen süre (dk)
     /// (Xtensa'da 64 bit atomik yok, kilitle tutulur)
     pub sleep_deadline_us: Mutex<u64>,
@@ -142,13 +132,8 @@ pub struct Shared {
     /// Ton kontrolü (dB, -10..=10)
     pub bass_db: AtomicI32,
     pub treble_db: AtomicI32,
-    /// Saat ekranında hava durumu gösterilsin mi
-    pub weather_show: AtomicBool,
     /// Çalan yayının başladığı an (durum ekranındaki "Up" süresi için)
     pub playing_since: Mutex<Option<Instant>>,
-    /// Çalan şarkının albüm kapağı (varsa) ve özelliğin açık olup olmadığı
-    pub art: Mutex<Option<crate::radio::art::Art>>,
-    pub art_enabled: AtomicBool,
     /// Gece modu başlangıç ve bitiş saati (0..=23); başlangıç NIGHT_OFF ise kapalı
     pub night_start: AtomicU8,
     pub night_end: AtomicU8,
@@ -184,16 +169,10 @@ impl Shared {
             waterfall: Mutex::new(std::collections::VecDeque::new()),
             view: AtomicU8::new(view as u8),
             ota: AtomicU8::new(0),
-            logo_gen: AtomicU32::new(0),
-            standby: AtomicBool::new(false),
             rssi: AtomicI32::new(0),
             buffer_pct: AtomicU8::new(0),
             session: AtomicU32::new(0),
             last_volume_change: Mutex::new(None),
-            list_cursor: Mutex::new(None),
-            weather_loc: Mutex::new(None),
-            weather: Mutex::new(None),
-            weather_gen: AtomicU32::new(0),
             sleep_deadline_us: Mutex::new(0),
             sleep_minutes: AtomicU8::new(0),
             last_sleep_change: Mutex::new(None),
@@ -202,10 +181,7 @@ impl Shared {
             brightness: AtomicU8::new(7),
             bass_db: AtomicI32::new(0),
             treble_db: AtomicI32::new(0),
-            weather_show: AtomicBool::new(true),
             playing_since: Mutex::new(None),
-            art: Mutex::new(None),
-            art_enabled: AtomicBool::new(true),
             night_start: AtomicU8::new(NIGHT_OFF),
             night_end: AtomicU8::new(7),
         })
@@ -326,10 +302,6 @@ pub enum Command {
     SetView(View),
     /// Ton kontrolü (bas, tiz dB)
     SetTone(i32, i32),
-    /// Saat ekranında hava durumu
-    SetWeatherShow(bool),
-    /// Albüm kapağı aç/kapat
-    SetArt(bool),
     /// Gece modu (başlangıç, bitiş saati); başlangıç NIGHT_OFF = kapalı
     SetNight(u8, u8),
 }

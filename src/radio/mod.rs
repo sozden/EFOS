@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code)] // birkaç küçük ayar alanı ve komut ileride kullanılabilir
 //! Radyo hizmeti: Radio Touch'ın akış, çözücü ve USB ses kartı kısmı.
 //!
 //! Açılışta başlar ve arka planda yaşar; Radio uygulaması kapansa da radyo
@@ -7,9 +7,8 @@
 //! oluşturulur (katmanları büyük; her açılışta yeniden ayırmak PSRAM sızdırır).
 //!
 //! Ayarlar Radio Touch'ın kendi NVS ad alanında ("radiotouch") kalır; böylece
-//! kartta kayıtlı istasyonlar ve logolar olduğu gibi gelir.
+//! kartta kayıtlı istasyonlar olduğu gibi gelir.
 
-pub mod art;
 pub mod audio;
 pub mod decoder;
 pub mod dotfont;
@@ -17,7 +16,6 @@ pub mod fonts;
 pub mod gfx;
 pub mod hls;
 pub mod leveler;
-pub mod logos;
 pub mod pipe;
 pub mod player;
 pub mod spectrum;
@@ -29,7 +27,6 @@ pub mod tone;
 pub mod ui;
 pub mod ui_c;
 pub mod usb;
-pub mod weather;
 pub mod web;
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -80,10 +77,7 @@ pub fn start(nvs: EspDefaultNvsPartition) -> Result<()> {
         let tone = |k| storage.u8_setting(k).map(|v| v as i32 - 64).unwrap_or(0);
         shared.bass_db.store(tone(K_BASS), Relaxed);
         shared.treble_db.store(tone(K_TREBLE), Relaxed);
-        shared.art_enabled.store(false, Relaxed);
-        shared.weather_show.store(false, Relaxed);
     }
-    *shared.weather_loc.lock().unwrap() = storage.weather_location();
     info!("Radyo: {} istasyon", shared.stations.lock().unwrap().len());
 
     let pipe = Arc::new(pipe::Pipe::new());
@@ -229,4 +223,14 @@ pub fn sync_net(sys: &crate::state::Shared) {
         rn.ssid = n.ssid;
     }
     r.shared.rssi.store(sys.rssi.load(Relaxed), Relaxed);
+}
+
+/// İstasyon adresinin 32 bit FNV-1a özeti (rozet rengi, istasyon başına ses düzeyi)
+pub fn station_key(url: &str) -> u32 {
+    let mut h: u32 = 0x811C_9DC5;
+    for b in url.trim().bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
 }

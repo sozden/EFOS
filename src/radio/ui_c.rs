@@ -115,7 +115,7 @@ impl Deck {
 
         // --- Rozet: baş harfler; rengi istasyon adresinden (her istasyonun kendi rengi) ---
         gfx::rrect(b, LOGO_X, LOGO_Y, LOGO_PANEL, LOGO_PANEL, 14, PANEL);
-        let key = if now.url.is_empty() { 0 } else { crate::radio::logos::key(&now.url) };
+        let key = if now.url.is_empty() { 0 } else { crate::radio::station_key(&now.url) };
         let c = hsv((key % 360) as f32, 0.75, 0.9);
         let (cx, cy) = ((LOGO_X + LOGO_PANEL / 2) as f32, (LOGO_Y + LOGO_PANEL / 2) as f32);
         gfx::disc(b, cx, cy, 62.0, c);

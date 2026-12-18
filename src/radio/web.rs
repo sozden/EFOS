@@ -3,16 +3,13 @@
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use esp_idf_svc::http::server::{EspHttpConnection, EspHttpServer, Request};
 use embedded_svc::http::Headers;
 use esp_idf_svc::http::Method;
 use esp_idf_svc::io::Write;
-use esp_idf_svc::ota::EspOta;
 use log::info;
-use serde::Deserialize;
 use serde_json::json;
 
 use crate::radio::state::{Command, PlayState, Shared, Station, MAX_STATIONS};
@@ -82,13 +79,6 @@ fn state_name(s: PlayState) -> &'static str {
     }
 }
 
-#[derive(Deserialize)]
-struct WifiForm {
-    ssid: String,
-    #[serde(default)]
-    pass: String,
-}
-
 pub fn register(
     server: &mut EspHttpServer<'static>,
     shared: Arc<Shared>,
@@ -110,16 +100,7 @@ pub fn register(
         server.fn_handler("/radio/api/status", Method::Get, move |req| -> Result<()> {
             let now = sh.now.lock().unwrap().clone();
             let net = sh.net.lock().unwrap().clone();
-            let art_url = sh
-                .art
-                .lock()
-                .unwrap()
-                .as_ref()
-                .filter(|a| a.title == now.title)
-                .map(|a| a.url.clone());
             let v = json!({
-                "art_url": art_url,
-                "art": sh.art_enabled.load(Ordering::Relaxed),
                 "night_start": sh.night_start.load(Ordering::Relaxed),
                 "night_end": sh.night_end.load(Ordering::Relaxed),
                 "state": state_name(now.state),
@@ -147,7 +128,6 @@ pub fn register(
                 "brightness": sh.brightness.load(Ordering::Relaxed),
                 "bass": sh.bass_db.load(Ordering::Relaxed),
                 "treble": sh.treble_db.load(Ordering::Relaxed),
-                "weather_show": sh.weather_show.load(Ordering::Relaxed),
             });
             send_json(req, 200, &v)
         })?;
@@ -242,68 +222,3 @@ pub fn register(
     Ok(())
 }
 
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'%' if i + 2 < b.len() => {
-                let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok();
-                match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                    Some(v) => {
-                        out.push(v);
-                        i += 3;
-                    }
-                    None => {
-                        out.push(b'%');
-                        i += 1;
-                    }
-                }
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            c => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn receive_ota(req: &mut Req, len: usize, sh: &Shared) -> Result<()> {
-    let mut ota = EspOta::new()?;
-    let mut update = ota.initiate_update()?;
-    let mut buf = vec![0u8; 8192];
-    let mut done = 0usize;
-    while done < len {
-        let n = req.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        // ESP32 uygulama imajları 0xE9 sihirli baytıyla başlar
-        if done == 0 && buf[0] != 0xE9 {
-            return Err(anyhow!("file is not an ESP32 application image"));
-        }
-        update.write(&buf[..n])?;
-        done += n;
-        sh.ota
-            .store(1 + (done * 100 / len) as u8, Ordering::Relaxed);
-    }
-    if done != len {
-        return Err(anyhow!("incomplete upload ({done}/{len})"));
-    }
-    // complete(), imajı doğrular ve bir sonraki açılışta bu bölümü seçer
-    update.complete()?;
-    Ok(())
-}
-
-fn restart_later() {
-    let _ = std::thread::Builder::new().stack_size(4096).spawn(|| {
-        std::thread::sleep(Duration::from_millis(800));
-        unsafe { esp_idf_svc::sys::esp_restart() };
-    });
-}

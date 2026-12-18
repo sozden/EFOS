@@ -85,6 +85,14 @@ pub fn start(
     wifi.start()?;
     match wifi.scan() {
         Ok(aps) => {
+            // Kanal doluluğu tanısı: her ağın kanalı ve gücü
+            let mut by_ch = [0u8; 15];
+            for a in aps.iter() {
+                let ch = (a.channel as usize).min(14);
+                by_ch[ch] += 1;
+                info!("Ağ: {:<24} kanal {:>2} {:>4} dBm", a.ssid.as_str(), a.channel, a.signal_strength);
+            }
+            info!("Kanal başına ağ sayısı (1-13): {:?}", &by_ch[1..14]);
             let mut names: Vec<String> = aps
                 .iter()
                 .map(|a| a.ssid.to_string())

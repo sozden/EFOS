@@ -1,9 +1,8 @@
-//! "B · kapak + müzik şelalesi" arayüzü.
+//! Radyo arayüzü: deck ekranı (ui_c) ve istasyon listesi penceresi.
 //!
-//! Ekran üç katmandan oluşur:
-//! - Durağan kısım (üst şerit, kapak, yazılar, tuşlar): yalnız içerik değişince
-//!   ekran dışı katmanda yeniden çizilir ve bütün ekran bir kez kopyalanır.
-//! - Spektrum, VU ve şelale: her karede yalnız kendi bölgeleri çizilip kopyalanır.
+//! - Durağan kısım yalnız içerik değişince ekran dışı katmanda yeniden çizilir
+//!   ve bütün ekran bir kez kopyalanır.
+//! - Canlı bölgeler (VU, şerit) her karede yalnız kendi alanlarıyla kopyalanır.
 //! - İstasyon listesi: açıkken tam ekran pencere.
 //!
 //! Hiçbir piksel ekranda iki kez yazılmaz (silip yeniden çizme yok), titreme olmaz.
@@ -13,9 +12,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::radio::fonts::*;
-use crate::radio::gfx::{self, blend, rgb, th};
+use crate::radio::gfx::{self, blend, rgb};
 use crate::lcd::{Framebuffer, H, W};
-use crate::radio::spectrum::BANDS;
 use crate::radio::state::{Command, NetMode, PlayState, Shared};
 use crate::radio::ui_c::Deck;
 
@@ -24,40 +22,9 @@ const AMBER: u16 = rgb(0xffb02e);
 
 // ------------------------------------------------------------------ yerleşim
 
-const TOP_H: i32 = 40;
-const ART_X: i32 = 20;
-const ART_Y: i32 = 50;
-const ART: i32 = crate::radio::art::ART as i32;
-const INFO_X: i32 = 266;
-const INFO_W: i32 = 514;
-
-/// Spektrum çubukları
-const SP_X: i32 = 266;
-const SP_Y: i32 = 182;
-const SP_W: i32 = 320;
-const SP_H: i32 = 92;
-const SP_BARS: usize = 32;
-/// VU kutusu
-const VU_X: i32 = 600;
-const VU_Y: i32 = 182;
-const VU_W: i32 = 180;
-const VU_H: i32 = 92;
-/// Şelale
-// Şarkı paneli (eski şelale yeri)
-const NP_X: i32 = 18;
-const NP_Y: i32 = 286;
-const NP_W: i32 = 764;
-const NP_H: i32 = 112;
 /// Alt tuşlar
 const BT_Y: i32 = 412;
 const BT_H: i32 = 54;
-const LIST_BT: (i32, i32) = (20, 64);
-const PREV_BT: (i32, i32) = (98, 96);
-const PLAY_BT: (i32, i32) = (208, 112);
-const NEXT_BT: (i32, i32) = (334, 96);
-const VOL_X0: i32 = 470;
-const VOL_X1: i32 = 712;
-
 // Renkler
 const BG: u16 = rgb(0x0b0e14);
 const PANEL: u16 = rgb(0x151a23);
@@ -74,7 +41,6 @@ struct StaticKey {
     icy: String,
     title: String,
     state: Option<u8>,
-    art: usize,
     index: Option<usize>,
     count: usize,
     volume: u8,
@@ -93,12 +59,6 @@ pub struct Ui {
     back: Framebuffer,
     key: StaticKey,
     accent: u16,
-    bars: [f32; SP_BARS],
-    peaks: [f32; SP_BARS],
-    vu: [f32; 2],
-    palette: [u16; 256],
-    /// Çubuk renkleri (alttan üste)
-    bar_rows: [u16; SP_H as usize],
     // Dokunma
     down: Option<(u16, u16, Instant)>,
     last_pt: (u16, u16),
@@ -114,38 +74,17 @@ const PER_PAGE: usize = LIST_ROWS * LIST_COLS;
 
 impl Ui {
     pub fn new(shared: Arc<Shared>) -> Self {
-        let mut palette = [0u16; 256];
-        // Lacivert → camgöbeği → kehribar → beyaz
-        let stops: [(f32, u32); 5] = [(0.0, 0x0b0e14), (0.35, 0x123a6e), (0.6, 0x1fb5c9), (0.82, 0xf2c14e), (1.0, 0xffffff)];
-        for (i, p) in palette.iter_mut().enumerate() {
-            let x = i as f32 / 255.0;
-            let k = stops.windows(2).position(|w| x <= w[1].0).unwrap_or(3);
-            let (a, b) = (stops[k], stops[k + 1]);
-            let t = ((x - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
-            let ch = |s: u32| ((s >> 16) & 255, (s >> 8) & 255, s & 255);
-            let (ar, ag, ab) = ch(a.1);
-            let (br, bg, bb) = ch(b.1);
-            let m = |u: u32, v: u32| (u as f32 + (v as f32 - u as f32) * t) as u32;
-            *p = rgb(m(ar, br) << 16 | m(ag, bg) << 8 | m(ab, bb));
-        }
-        let mut ui = Self {
+        Self {
             shared,
             back: Framebuffer::layer(H, BG),
             key: StaticKey { minute: -1, ..Default::default() },
-            accent: th::CY,
-            bars: [0.0; SP_BARS],
-            peaks: [0.0; SP_BARS],
-            vu: [0.0; 2],
-            palette,
-            bar_rows: [0; SP_H as usize],
+            accent: AMBER,
             down: None,
             last_pt: (0, 0),
             dragging_volume: false,
             list_page: None,
             deck: Deck::new(),
-        };
-        ui.set_accent(AMBER);
-        ui
+        }
     }
 
     /// EFOS: uygulama yeniden açılınca her şeyi baştan çizdir, dokunma durumunu sil
@@ -155,21 +94,12 @@ impl Ui {
         self.dragging_volume = false;
     }
 
-    fn set_accent(&mut self, a: u16) {
-        self.accent = a;
-        for (i, c) in self.bar_rows.iter_mut().enumerate() {
-            // Alt koyu, üst parlak
-            let t = i as u32 * 255 / (SP_H as u32 - 1);
-            *c = blend(blend(BG, a, 110), a, t);
-        }
-    }
-
     // -------------------------------------------------------------- çizim
 
     /// Bir kare: gerekirse durağan kısmı yeniden çizer, canlı bölgeleri günceller
     /// ve değişen bölgeleri ekrana kopyalar.
     pub fn frame(&mut self, fb: &mut Framebuffer) {
-        let (key, art) = self.static_key();
+        let key = self.static_key();
         if self.list_page.is_some() {
             if key != self.key {
                 self.key = key;
@@ -180,7 +110,6 @@ impl Ui {
             self.shared.waterfall.lock().unwrap().clear();
             return;
         }
-        let _ = art;
         let full = key != self.key;
         if full {
             self.key = key;
@@ -199,11 +128,10 @@ impl Ui {
         }
     }
 
-    fn static_key(&self) -> (StaticKey, Option<crate::radio::art::Art>) {
+    fn static_key(&self) -> StaticKey {
         let sh = &self.shared;
         let now = sh.now.lock().unwrap().clone();
         let net = sh.net.lock().unwrap().clone();
-        let art = sh.art.lock().unwrap().clone().filter(|a| a.title == now.title);
         let rssi = sh.rssi.load(Relaxed);
         let rssi_bars = match rssi {
             0 => 0,
@@ -218,12 +146,11 @@ impl Ui {
         } else {
             String::new()
         };
-        let key = StaticKey {
+        StaticKey {
             station: now.station.clone(),
             icy: now.icy_name.clone(),
             title: now.title.clone(),
             state: Some(now.state as u8),
-            art: art.as_ref().map_or(0, |a| Arc::as_ptr(&a.pixels) as usize),
             index: now.index,
             count: sh.stations.lock().unwrap().len(),
             volume: sh.volume(),
@@ -235,195 +162,6 @@ impl Ui {
             error: now.error.clone(),
             // EFOS: yalnız ana arayüz
             theme: 0,
-        };
-        (key, art)
-    }
-
-    fn draw_static(&mut self, art: Option<&crate::radio::art::Art>) {
-        let k = self.key.clone();
-        let accent = self.accent;
-        let b = &mut self.back;
-        gfx::fill(b, 0, 0, W as i32, H as i32, BG);
-
-        // --- Üst şerit ---
-        let clock = local_hm().map_or("--:--".to_string(), |(h, m)| format!("{h:02}:{m:02}"));
-        gfx::text(b, &F_B16, 20, 28, &clock, TEXT2);
-        if let Some(i) = k.index {
-            gfx::text_c(b, &F_R14, 400, 27, &format!("{} / {}", i + 1, k.count), MUTED);
-        }
-        // Wi-Fi çubukları
-        for i in 0..4u8 {
-            let h = 5 + i as i32 * 4;
-            let c = if i < k.rssi_bars { TEXT2 } else { PANEL2 };
-            gfx::fill(b, 752 + i as i32 * 7, 30 - h, 5, h, c);
-        }
-        if !k.fmt.is_empty() {
-            let w = gfx::text_w(&F_B12, &k.fmt) + 16;
-            gfx::rrect(b, 740 - w, 12, w, 22, 6, PANEL2);
-            gfx::text(b, &F_B12, 748 - w, 28, &k.fmt, TEXT2);
-        }
-
-        // --- Kapak ya da yer tutucu ---
-        match art {
-            Some(a) => gfx::blit(b, ART_X, ART_Y, ART as usize, ART as usize, &a.pixels),
-            None => {
-                gfx::rrect(b, ART_X, ART_Y, ART, ART, 14, PANEL);
-                let initials: String = k
-                    .station
-                    .split_whitespace()
-                    .filter_map(|w| w.chars().next())
-                    .take(2)
-                    .collect::<String>()
-                    .to_uppercase();
-                gfx::rrect(b, ART_X + 52, ART_Y + 52, 120, 120, 60, PANEL2);
-                gfx::text_c(b, &F_B30, ART_X + ART / 2, ART_Y + ART / 2 + 11, if initials.is_empty() { "R" } else { &initials }, accent);
-            }
-        }
-
-        // --- Yazılar ---
-        let name = if k.station.is_empty() { "EFOS Radio" } else { &k.station };
-        gfx::text(b, &F_B30, INFO_X, 84, &gfx::fit(&F_B30, name, INFO_W), TEXT);
-        let (artist, song) = match k.title.split_once(" - ") {
-            Some((a, s)) => (a.trim().to_string(), s.trim().to_string()),
-            None => (k.title.clone(), String::new()),
-        };
-        // İstasyonun yayın adı (ICY), adla aynı değilse
-        if !k.icy.is_empty() && k.icy != k.station {
-            gfx::text(b, &F_R18, INFO_X, 116, &gfx::fit(&F_R18, &k.icy, INFO_W), MUTED);
-        }
-        let state = match k.state {
-            Some(s) if s == PlayState::Connecting as u8 => Some(("Connecting…", th::AM)),
-            Some(s) if s == PlayState::Buffering as u8 => Some(("Buffering…", th::AM)),
-            Some(s) if s == PlayState::Stopped as u8 => Some(("Stopped", MUTED)),
-            Some(s) if s == PlayState::Error as u8 => Some(("Error", th::RD)),
-            _ => None,
-        };
-        if let Some((s, c)) = state {
-            let msg = if k.error.is_empty() { s.to_string() } else { format!("{s}: {}", k.error) };
-            gfx::text(b, &F_R14, INFO_X, 146, &gfx::fit(&F_R14, &msg, INFO_W), c);
-        }
-        if k.setup {
-            gfx::text(b, &F_R14, INFO_X, 146, "Wi-Fi setup: join \"EFOS-Setup\"", th::AM);
-        }
-
-        // --- Panellerin zeminleri ---
-        gfx::rrect(b, VU_X, VU_Y, VU_W, VU_H, 10, PANEL);
-        // --- Çalan şarkı ---
-        gfx::rrect(b, NP_X, NP_Y, NP_W, NP_H, 12, PANEL);
-        gfx::rrect(b, NP_X + 12, NP_Y + 16, 4, NP_H - 32, 2, accent);
-        gfx::text(b, &F_B12, NP_X + 24, NP_Y + 26, "NOW PLAYING", accent);
-        let iw = NP_W - 48;
-        if artist.is_empty() {
-            gfx::text(b, &F_R18, NP_X + 24, NP_Y + 66, "No song information from this station", MUTED);
-        } else if song.is_empty() {
-            gfx::text(b, &F_B30, NP_X + 24, NP_Y + 72, &gfx::fit(&F_B30, &artist, iw), TEXT);
-        } else {
-            gfx::text(b, &F_B30, NP_X + 24, NP_Y + 66, &gfx::fit(&F_B30, &song, iw), TEXT);
-            gfx::text(b, &F_R22, NP_X + 24, NP_Y + 98, &gfx::fit(&F_R22, &artist, iw), TEXT2);
-        }
-
-        // --- Alt tuşlar ---
-        let pill = |b: &mut Framebuffer, (x, w): (i32, i32), c: u16| gfx::rrect(b, x, BT_Y, w, BT_H, BT_H / 2, c);
-        pill(b, LIST_BT, PANEL2);
-        let cy = BT_Y + BT_H / 2;
-        for i in 0..3 {
-            gfx::fill(b, LIST_BT.0 + 20, cy - 9 + i * 8, 24, 3, TEXT);
-        }
-        pill(b, PREV_BT, PANEL2);
-        let cx = PREV_BT.0 + PREV_BT.1 / 2;
-        gfx::tri(b, [(cx - 2, cy), (cx + 14, cy - 10), (cx + 14, cy + 10)], TEXT);
-        gfx::tri(b, [(cx - 16, cy), (cx, cy - 10), (cx, cy + 10)], TEXT);
-        pill(b, NEXT_BT, PANEL2);
-        let cx = NEXT_BT.0 + NEXT_BT.1 / 2;
-        gfx::tri(b, [(cx + 2, cy), (cx - 14, cy - 10), (cx - 14, cy + 10)], TEXT);
-        gfx::tri(b, [(cx + 16, cy), (cx, cy - 10), (cx, cy + 10)], TEXT);
-        pill(b, PLAY_BT, accent);
-        let cx = PLAY_BT.0 + PLAY_BT.1 / 2;
-        let on = matches!(k.state, Some(s) if s != PlayState::Stopped as u8 && s != PlayState::Error as u8);
-        let dark = rgb(0x0b0e14);
-        if on {
-            gfx::fill(b, cx - 10, cy - 12, 7, 24, dark);
-            gfx::fill(b, cx + 3, cy - 12, 7, 24, dark);
-        } else {
-            gfx::tri(b, [(cx - 8, cy - 13), (cx - 8, cy + 13), (cx + 13, cy)], dark);
-        }
-        // Ses kaydırıcısı
-        let vy = cy - 4;
-        gfx::rrect(b, VOL_X0, vy, VOL_X1 - VOL_X0, 8, 4, PANEL2);
-        let vx = VOL_X0 + (VOL_X1 - VOL_X0) * k.volume as i32 / 100;
-        gfx::rrect(b, VOL_X0, vy, (vx - VOL_X0).max(8), 8, 4, accent);
-        gfx::rrect(b, vx - 12, cy - 12, 24, 24, 12, TEXT);
-        gfx::text_c(b, &F_B16, 752, cy + 6, &format!("{}", k.volume), TEXT);
-    }
-
-    fn draw_spectrum(&mut self) {
-        let bands = *self.shared.spectrum.lock().unwrap();
-        let per = BANDS / SP_BARS;
-        for i in 0..SP_BARS {
-            let v = bands[i * per..(i + 1) * per].iter().copied().max().unwrap_or(0) as f32 / 255.0;
-            // Hızlı yüksel, yavaş düş
-            self.bars[i] = if v > self.bars[i] { v } else { self.bars[i] * 0.86 + v * 0.14 };
-            if self.bars[i] > self.peaks[i] {
-                self.peaks[i] = self.bars[i];
-            } else {
-                self.peaks[i] = (self.peaks[i] - 0.012).max(0.0);
-            }
-        }
-        let b = &mut self.back;
-        let bw = SP_W / SP_BARS as i32;
-        for i in 0..SP_BARS {
-            let x0 = SP_X + i as i32 * bw;
-            let h = (self.bars[i] * SP_H as f32) as i32;
-            let pk = SP_H - 1 - (self.peaks[i] * (SP_H - 1) as f32) as i32;
-            for row in 0..SP_H {
-                let y = SP_Y + row;
-                let from_bottom = SP_H - 1 - row;
-                let c = if row == pk && self.peaks[i] > 0.02 {
-                    TEXT2
-                } else if from_bottom < h {
-                    self.bar_rows[from_bottom as usize]
-                } else {
-                    BG
-                };
-                let o = y as usize * W + x0 as usize;
-                b.buf[o..o + (bw - 2) as usize].fill(c);
-                b.buf[o + (bw - 2) as usize..o + bw as usize].fill(BG);
-            }
-        }
-    }
-
-    fn draw_vu(&mut self) {
-        let raw = [self.shared.vu_l.load(Relaxed), self.shared.vu_r.load(Relaxed)];
-        let b = &mut self.back;
-        gfx::rrect(b, VU_X, VU_Y, VU_W, VU_H, 10, PANEL);
-        let g = self.shared.level_gain_db10.load(Relaxed) as f32 / 10.0;
-        let lv = if self.shared.leveling.load(Relaxed) { format!("LEVEL {g:+.1} dB") } else { "LEVEL off".into() };
-        gfx::text_c(b, &F_B12, VU_X + VU_W / 2, VU_Y + 22, &lv, MUTED);
-        for ch in 0..2 {
-            // RMS → dBFS, -48..0 dB ölçek
-            let rms = raw[ch] as f32 / 1000.0;
-            let db = if rms > 1e-4 { 20.0 * rms.log10() } else { -60.0 };
-            let x = ((db + 48.0) / 48.0).clamp(0.0, 1.0);
-            self.vu[ch] = if x > self.vu[ch] { x } else { self.vu[ch] * 0.9 + x * 0.1 };
-            let y = VU_Y + 38 + ch as i32 * 24;
-            gfx::text(b, &F_B12, VU_X + 12, y + 11, if ch == 0 { "L" } else { "R" }, MUTED);
-            let (x0, w) = (VU_X + 28, VU_W - 42);
-            // 24 bölmeli çubuk; son dörtlü kırmızımsı
-            let segs = 24;
-            let sw = w / segs;
-            let lit = (self.vu[ch] * segs as f32).round() as i32;
-            for s in 0..segs {
-                let c = if s >= lit {
-                    PANEL2
-                } else if s >= segs - 3 {
-                    th::RD
-                } else if s >= segs - 7 {
-                    th::AM
-                } else {
-                    self.accent
-                };
-                gfx::fill(b, x0 + s * sw, y, sw - 2, 12, c);
-            }
         }
     }
 
@@ -533,21 +271,8 @@ impl Ui {
                     return Some(Command::Play(i));
                 }
             }
-            return None;
         }
-        if in_bt(LIST_BT) {
-            let cur = self.shared.now.lock().unwrap().index.unwrap_or(0);
-            self.list_page = Some(cur / PER_PAGE);
-            None
-        } else if in_bt(PREV_BT) {
-            Some(Command::Prev)
-        } else if in_bt(PLAY_BT) {
-            Some(Command::Toggle)
-        } else if in_bt(NEXT_BT) {
-            Some(Command::Next)
-        } else {
-            None
-        }
+        None
     }
 }
 

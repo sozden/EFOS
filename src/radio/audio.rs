@@ -131,7 +131,7 @@ pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, speaker:
         // Ses dengeleme: istasyonun öğrenilmiş seviyesiyle başla
         let station_key = {
             let now = shared.now.lock().unwrap();
-            (!now.url.is_empty()).then(|| crate::radio::logos::key(&now.url))
+            (!now.url.is_empty()).then(|| crate::radio::station_key(&now.url))
         };
         let mut saved_db = station_key.and_then(|k| storage.station_loudness(k));
         let enabled = shared.leveling.load(Ordering::Relaxed);
