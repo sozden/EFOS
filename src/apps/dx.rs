@@ -53,7 +53,7 @@ impl DxApp {
                 .take(ROWS)
                 .cloned()
                 .collect();
-            (list, st.status.clone(), st.spots.len())
+            (list, format!("{} · {}", st.host, st.status), st.spots.len())
         };
         let (band, pressed) = (self.band, self.pressed);
         self.strip.draw(fb, |s| {
@@ -93,8 +93,8 @@ impl DxApp {
                 gfx::text(s, &F_R14, 486, by, &gfx::fit(&F_R14, &sp.comment, 200), c::MU);
                 gfx::text_r(s, &F_R14, 780, by, &gfx::fit(&F_R14, &sp.spotter, 86), c::DIM);
             }
-            let st = format!("{} · {} · {} spots", dx::HOST, status, total);
-            gfx::text(s, &F_R14, 20, STATUS_Y + o, &st, if status == "connected" { c::DIM } else { c::AMBER });
+            let st = format!("{status} · {total} spots");
+            gfx::text(s, &F_R14, 20, STATUS_Y + o, &st, if status.ends_with("connected") { c::DIM } else { c::AMBER });
         });
     }
 }

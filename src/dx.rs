@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use log::{info, warn};
 
-pub const HOST: &str = "dxc.ve7cc.net";
-const PORT: u16 = 23;
+/// Cluster sunucuları: önce İtalya (IZ7AUH, DXSpider), ulaşılamazsa İngiltere
+const NODES: [(&str, u16); 2] = [("dx.iz7auh.net", 8000), ("dxspider.co.uk", 7300)];
 const MAX_SPOTS: usize = 150;
 
 static CTY: &str = include_str!("../assets/cty.dat");
@@ -32,6 +32,8 @@ pub struct Spot {
 #[derive(Default)]
 pub struct Store {
     pub spots: VecDeque<Spot>,
+    /// Bağlı (ya da bağlanılmaya çalışılan) sunucu
+    pub host: &'static str,
     pub status: String,
     pub gen: u32,
 }
@@ -56,16 +58,21 @@ pub fn start(call: String) {
     let call = Arc::new(call);
     let r = crate::task::spawn_psram(c"dxc", 12 * 1024, 3, esp_idf_svc::hal::cpu::Core::Core0, move || {
         let mut wait = 5;
+        let mut node = 0;
         loop {
-            match session(&call) {
+            let (host, port) = NODES[node];
+            store().lock().unwrap().host = host;
+            match session(&call, host, port) {
                 Ok(()) => {
                     warn!("DX cluster bağlantısı kapandı");
                     wait = 5;
                 }
                 Err(e) => {
-                    warn!("DX cluster: {e}");
+                    warn!("DX cluster {host}: {e}");
                     set_status(&format!("offline: {e}"));
                     wait = (wait * 2).min(120);
+                    // Sıradaki sunucuyu dene
+                    node = (node + 1) % NODES.len();
                 }
             }
             std::thread::sleep(Duration::from_secs(wait));
@@ -76,9 +83,9 @@ pub fn start(call: String) {
     }
 }
 
-fn session(call: &str) -> std::io::Result<()> {
+fn session(call: &str, host: &str, port: u16) -> std::io::Result<()> {
     set_status("connecting…");
-    let addr = (HOST, PORT)
+    let addr = (host, port)
         .to_socket_addrs()?
         .next()
         .ok_or_else(|| std::io::Error::other("no address"))?;
@@ -102,11 +109,11 @@ fn session(call: &str) -> std::io::Result<()> {
             return Err(std::io::Error::other("no login prompt"));
         }
     }
-    // İnsan ilanları: RBN CW ilanları kapalı; son 40 ilanı iste
+    // Son 40 ilanı iste (DXSpider'da skimmer/RBN ilanları zaten kapalı gelir)
     sock.write_all(format!("{call}\r\n").as_bytes())?;
     std::thread::sleep(Duration::from_secs(2));
-    sock.write_all(b"set/nocw\r\nsh/dx 40\r\n")?;
-    info!("DX cluster: {HOST} bağlandı ({call})");
+    sock.write_all(b"sh/dx 40\r\n")?;
+    info!("DX cluster: {host} bağlandı ({call})");
     set_status("connected");
 
     sock.set_read_timeout(Some(Duration::from_secs(300)))?;
@@ -148,9 +155,11 @@ fn parse(l: &str) -> Option<Spot> {
         let khz: f64 = it.next()?.parse().ok()?;
         let dx = it.next()?.to_string();
         let words: Vec<&str> = it.collect();
-        let (time, comment) = match words.last() {
-            Some(t) if t.len() == 5 && t.ends_with('Z') => (t[..4].to_string(), words[..words.len() - 1].join(" ")),
-            _ => (String::new(), words.join(" ")),
+        // Saat ("0912Z") sondan aranır; ardından grid kare gelebilir (DXSpider)
+        let is_time = |w: &&str| w.len() == 5 && w.ends_with('Z') && w[..4].bytes().all(|b| b.is_ascii_digit());
+        let (time, comment) = match words.iter().rposition(|w| is_time(w)) {
+            Some(i) => (words[i][..4].to_string(), words[..i].join(" ")),
+            None => (String::new(), words.join(" ")),
         };
         return Some(spot(time, khz, dx, spotter.trim().to_string(), comment));
     }
