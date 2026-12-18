@@ -328,6 +328,9 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
             if len > MAX_UPLOAD {
                 return bad(req, "file too large (max 64 MB)");
             }
+            if let Some((dir, _)) = p.rsplit_once('/') {
+                let _ = std::fs::create_dir_all(dir);
+            }
             let mut f = std::fs::File::create(&p)?;
             let mut buf = vec![0u8; 8192];
             let mut done = 0;

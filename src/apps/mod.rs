@@ -7,7 +7,11 @@ pub mod cwtrain;
 pub mod dx;
 pub mod files;
 pub mod ft8log;
+pub mod kbd;
 pub mod meters;
+pub mod music;
+pub mod notes;
+pub mod paint;
 pub mod placeholder;
 pub mod prop;
 pub mod radio;
@@ -89,7 +93,7 @@ fn ph(i: &'static AppInfo) -> Box<dyn App> {
 }
 
 /// Ana ekrandaki sıra
-pub static APPS: [AppInfo; 12] = [
+pub static APPS: [AppInfo; 15] = [
     AppInfo { id: "pan", name: "Panadapter", icon: Icon::Pan, colors: (0x2f7de0, 0x1c58b0), ready: false, full: false, make: ph },
     AppInfo { id: "radio", name: "Radio", icon: Icon::Radio, colors: (0xe0632f, 0xb0421c), ready: true, full: true, make: |_| Box::new(radio::RadioApp) },
     AppInfo { id: "meters", name: "Meters", icon: Icon::Meter, colors: (0xd8a43a, 0xa87a1e), ready: true, full: false, make: |_| Box::new(meters::Meters::new()) },
@@ -102,6 +106,10 @@ pub static APPS: [AppInfo; 12] = [
     AppInfo { id: "files", name: "Files", icon: Icon::Folder, colors: (0xd8a43a, 0xa87a1e), ready: true, full: false, make: |_| Box::new(files::Files::new()) },
     AppInfo { id: "settings", name: "Settings", icon: Icon::Gear, colors: (0x3e4656, 0x262c38), ready: true, full: false, make: |_| Box::new(settings::Settings::new()) },
     AppInfo { id: "system", name: "System", icon: Icon::Chip, colors: (0x3e4656, 0x262c38), ready: true, full: false, make: |_| Box::new(system::System::new()) },
+    // 2. sayfa
+    AppInfo { id: "notes", name: "Notes", icon: Icon::Note, colors: (0xf0b429, 0xc08a10), ready: true, full: false, make: |_| Box::new(notes::Notes::new()) },
+    AppInfo { id: "paint", name: "Paint", icon: Icon::Brush, colors: (0xe0507a, 0xb02e58), ready: true, full: false, make: |_| Box::new(paint::Paint::new()) },
+    AppInfo { id: "music", name: "Music", icon: Icon::Music, colors: (0x4a6ee0, 0x2c4cb0), ready: true, full: false, make: |_| Box::new(music::Music::new()) },
 ];
 
 /// Alt çubuktaki uygulamalar
@@ -114,7 +122,7 @@ pub fn find(id: &str) -> Option<usize> {
 // ---------------------------------------------------------------------------
 // Ortak çizim parçaları
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,

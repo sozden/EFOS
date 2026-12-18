@@ -349,6 +349,11 @@ pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, speaker:
         }
 
         save_loudness(&storage, station_key, &leveler, &mut saved_db);
+        // Dosya sonuna gelindi: oynatıcı kuyrukta sıradakine geçer
+        if pipe.is_eof() && shared.session.load(Ordering::SeqCst) == session && crate::radio::player::file_idx().is_some() {
+            shared.set_state(session, PlayState::Stopped);
+            crate::radio::player::ENDED.store(session, Ordering::Relaxed);
+        }
         shared.clear_vu();
         shared.level_gain_db10.store(0, Ordering::Relaxed);
         drop(dec);

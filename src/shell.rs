@@ -46,8 +46,20 @@ struct Slot {
     radius: i32,
 }
 
+/// Bir sayfadaki karo sayısı (6 × 2)
+const PER_PAGE: usize = 12;
+/// Sayfa noktalarının yeri (ızgara ile alt çubuk arası)
+const DOTS_Y: i32 = 381;
+/// Yatay kaydırma ile sayfa değiştirme eşiği
+const PAGE_SWIPE: i32 = 80;
+
+pub fn pages() -> usize {
+    APPS.len().div_ceil(PER_PAGE)
+}
+
 pub struct Shell {
     base: Framebuffer,
+    page: usize,
     strip_top: Strip,
     slots: Vec<Slot>,
     cur: Option<(usize, Box<dyn App>)>,
@@ -67,9 +79,10 @@ pub struct Shell {
 impl Shell {
     pub fn new() -> Self {
         let mut base = Framebuffer::layer(H, 0);
-        let slots = build_home(&mut base);
+        let slots = build_home(&mut base, 0);
         Self {
             base,
+            page: 0,
             strip_top: Strip::new(0, 160),
             slots,
             cur: None,
@@ -206,7 +219,32 @@ impl Shell {
         }
     }
 
+    /// Sayfa değiştirir: yalnız ızgara bölgesinin zemini yeniden boyanır
+    fn set_page(&mut self, fb: &mut Framebuffer, p: usize) {
+        if p == self.page || p >= pages() {
+            return;
+        }
+        self.page = p;
+        paint_bg(&mut self.base, GRID_Y - 10, DOTS_Y + 6);
+        let dock: Vec<Slot> = self.slots.drain(..).filter(|s| s.r.y >= DOCK_R.y - 10).collect();
+        let mut slots = draw_grid(&mut self.base, p);
+        slots.extend(dock);
+        self.slots = slots;
+        let (y0, y1) = ((GRID_Y - 10) as usize, (DOTS_Y + 6) as usize);
+        fb.buf[y0 * W..y1 * W].copy_from_slice(&self.base.buf[y0 * W..y1 * W]);
+    }
+
     fn home_touch(&mut self, t: Touch, fb: &mut Framebuffer, cx: &Ctx) {
+        // Yatay kaydırma: sayfa değiştir
+        if let (Touch::Up(x, y), Some((x0, y0))) = (t, self.down) {
+            let (dx, dy) = (x - x0, y - y0);
+            if dx.abs() >= PAGE_SWIPE && dy.abs() < dx.abs() && y0 < DOCK_R.y {
+                self.release(fb);
+                let p = if dx < 0 { self.page + 1 } else { self.page.saturating_sub(1) };
+                self.set_page(fb, p);
+                return;
+            }
+        }
         match t {
             Touch::Down(x, y) => {
                 if let Some(i) = self.slots.iter().position(|s| s.r.hit(x, y)) {
@@ -388,12 +426,11 @@ fn draw_header(fb: &mut Framebuffer, title: &str, cx: &Ctx, sig: &mut String, fo
 }
 
 /// Ana ekranın durağan katmanı; dokunulabilir karoların listesini döndürür
-fn build_home(fb: &mut Framebuffer) -> Vec<Slot> {
-    let t0 = Instant::now();
-    // Zemin: sol üstten yayılan elips biçimli renk geçişi (#23406b → #121a2b → #0b0e15)
+/// Zemin: sol üstten yayılan elips biçimli renk geçişi (#23406b → #121a2b → #0b0e15)
+fn paint_bg(fb: &mut Framebuffer, y0: i32, y1: i32) {
     let (c0, c1, c2) = (gfx::rgb_f(0x23406b), gfx::rgb_f(0x121a2b), gfx::rgb_f(0x0b0e15));
     let (cx, rx, ry) = (240.0f32, 560.0 * 1.414, 480.0 * 1.414);
-    for y in 0..H {
+    for y in y0.max(0) as usize..(y1 as usize).min(H) {
         for x in 0..W {
             let dx = (x as f32 - cx) / rx;
             let dy = y as f32 / ry;
@@ -402,19 +439,39 @@ fn build_home(fb: &mut Framebuffer) -> Vec<Slot> {
             fb.buf[y * W + x] = gfx::dither565(col, x, y);
         }
     }
+}
 
-    gfx::blit_alpha(fb, 10, 8, crate::logo::SMALL);
-    gfx::text(fb, &F_B16, 44, 23, "EFOS", HOME_FG);
-
+/// Bir sayfanın karoları ve sayfa noktaları
+fn draw_grid(fb: &mut Framebuffer, page: usize) -> Vec<Slot> {
     let mut slots = Vec::new();
-    for (i, a) in APPS.iter().enumerate() {
-        let (col, row) = (i as i32 % 6, i as i32 / 6);
+    for (i, a) in APPS.iter().enumerate().skip(page * PER_PAGE).take(PER_PAGE) {
+        let k = (i - page * PER_PAGE) as i32;
+        let (col, row) = (k % 6, k / 6);
         let x = GRID_X + col * COL_W + (COL_W - TILE) / 2;
         let y = GRID_Y + row * ROW_H;
         tile(fb, x, y, TILE, 18, a);
         gfx::text_c(fb, &F_R14, x + TILE / 2, y + TILE + 22, a.name, rgb(0xdfe6f0));
         slots.push(Slot { r: Rect::new(x - 20, y - 4, TILE + 40, TILE + 32), app: i, radius: 18 });
     }
+    let n = pages() as i32;
+    if n > 1 {
+        for p in 0..n {
+            let x = 400 - (n - 1) * 9 + p * 18;
+            let col = if p as usize == page { rgb(0xe8eef8) } else { rgb(0x56637c) };
+            gfx::disc(fb, x as f32, DOTS_Y as f32, 3.5, col);
+        }
+    }
+    slots
+}
+
+fn build_home(fb: &mut Framebuffer, page: usize) -> Vec<Slot> {
+    let t0 = Instant::now();
+    paint_bg(fb, 0, H as i32);
+
+    gfx::blit_alpha(fb, 10, 8, crate::logo::SMALL);
+    gfx::text(fb, &F_B16, 44, 23, "EFOS", HOME_FG);
+
+    let mut slots = draw_grid(fb, page);
 
     // Alt çubuk: yarı saydam cam şerit
     let d = DOCK_R;

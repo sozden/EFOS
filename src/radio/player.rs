@@ -1,16 +1,27 @@
 //! Oynatıcı denetimi: komutları işler, yayın oturumlarını başlatır/durdurur.
 
-use std::sync::atomic::Ordering;
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use log::{error, info};
 
-use crate::radio::pipe::Pipe;
-use crate::radio::state::{Command, NowPlaying, PlayState, Shared, BRIGHTNESS_MAX, NIGHT_OFF, SLEEP_STEPS, TONE_MAX_DB};
+use crate::radio::pipe::{Job, Pipe};
+use crate::radio::state::{Codec, Command, NowPlaying, PlayState, Shared, BRIGHTNESS_MAX, NIGHT_OFF, SLEEP_STEPS, TONE_MAX_DB};
 use crate::radio::storage::{Storage, K_BASS, K_BRIGHTNESS, K_NIGHT_END, K_NIGHT_START, K_TREBLE};
 use crate::radio::stream;
+
+/// Müzik çalar kuyruğu (SD'deki dosya yolları) ve çalan sıra
+pub static QUEUE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+pub static FILE_IDX: Mutex<Option<usize>> = Mutex::new(None);
+/// Sonuna kadar çalınıp biten dosya oturumu (ses görevi yazar)
+pub static ENDED: AtomicU32 = AtomicU32::new(0);
+
+pub fn file_idx() -> Option<usize> {
+    *FILE_IDX.lock().unwrap()
+}
 
 pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, rx: Receiver<Command>) {
     let mut volume_dirty: Option<Instant> = None;
@@ -20,7 +31,11 @@ pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, rx: Rece
             Ok(cmd) => {
                 info!("Komut: {cmd:?}");
                 match cmd {
-                    Command::Play(i) => play(&shared, &pipe, &storage, i),
+                    Command::Play(i) => {
+                        *FILE_IDX.lock().unwrap() = None;
+                        play(&shared, &pipe, &storage, i)
+                    }
+                    Command::PlayFile(i) => play_file(&shared, &pipe, i),
                     Command::Stop => {
                         stop(&shared, &pipe);
                         cancel_sleep(&shared);
@@ -31,6 +46,10 @@ pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, rx: Rece
                             (n.state, n.index)
                         };
                         if matches!(state, PlayState::Stopped | PlayState::Error) {
+                            if let Some(f) = file_idx() {
+                                play_file(&shared, &pipe, f);
+                                continue;
+                            }
                             let i = idx.or_else(|| storage.last_station()).unwrap_or(0);
                             play(&shared, &pipe, &storage, i);
                         } else {
@@ -73,6 +92,11 @@ pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, rx: Rece
                         storage.set_u8_setting(K_NIGHT_START, start);
                         storage.set_u8_setting(K_NIGHT_END, end);
                     }
+                    Command::Next | Command::Prev if file_idx().is_some() => {
+                        let n = QUEUE.lock().unwrap().len().max(1) as i32;
+                        let d = if matches!(cmd, Command::Next) { 1 } else { -1 };
+                        play_file(&shared, &pipe, (file_idx().unwrap_or(0) as i32 + d).rem_euclid(n) as usize);
+                    }
                     Command::Next | Command::Prev => {
                         let n = shared.stations.lock().unwrap().len();
                         if n > 0 {
@@ -98,6 +122,17 @@ pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, rx: Rece
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
+        }
+
+        // Müzik: dosya bitti, kuyrukta sıradakine geç
+        let ended = ENDED.load(Ordering::Relaxed);
+        if ended != 0 && ended == shared.session.load(Ordering::SeqCst) {
+            ENDED.store(0, Ordering::Relaxed);
+            if let Some(i) = file_idx() {
+                if i + 1 < QUEUE.lock().unwrap().len() {
+                    play_file(&shared, &pipe, i + 1);
+                }
+            }
         }
 
         // Uyku zamanlayıcısı doldu: ses son dakikada ses görevinde kısıldı, şimdi durdur
@@ -155,6 +190,86 @@ fn play(shared: &Arc<Shared>, pipe: &Arc<Pipe>, storage: &Storage, index: usize)
         error!("Yayın görevi başlatılamadı: {e}");
         shared.set_state(session, PlayState::Error);
     }
+}
+
+/// SD karttaki bir ses dosyasını çalar (radyo yayını gibi aynı çözücüden geçer)
+fn play_file(shared: &Arc<Shared>, pipe: &Arc<Pipe>, index: usize) {
+    let Some(path) = QUEUE.lock().unwrap().get(index).cloned() else {
+        return;
+    };
+    let low = path.to_ascii_lowercase();
+    let codec = if low.ends_with(".mp3") {
+        Codec::Mp3
+    } else if low.ends_with(".aac") {
+        Codec::Aac
+    } else if low.ends_with(".flac") {
+        Codec::Flac
+    } else {
+        return;
+    };
+    *FILE_IDX.lock().unwrap() = Some(index);
+    let session = shared.session.fetch_add(1, Ordering::SeqCst) + 1;
+    pipe.end();
+    *shared.playing_since.lock().unwrap() = None;
+    let name = path.rsplit('/').next().unwrap_or(&path);
+    let name = name.rsplit_once('.').map(|(a, _)| a).unwrap_or(name).to_string();
+    *shared.now.lock().unwrap() = NowPlaying {
+        index: None,
+        station: name,
+        url: String::new(), // ses dengeleme belleği dosyalar için tutulmaz
+        codec,
+        state: PlayState::Connecting,
+        ..Default::default()
+    };
+    info!("Dosya çalınıyor: {path}");
+    let sh = shared.clone();
+    let p = pipe.clone();
+    let res = crate::task::spawn_psram(c"file", 8 * 1024, 5, esp_idf_svc::hal::cpu::Core::Core0, move || {
+        read_file(sh, p, session, path, codec)
+    });
+    if let Err(e) = res {
+        error!("Dosya görevi başlatılamadı: {e}");
+        shared.set_state(session, PlayState::Error);
+    }
+}
+
+fn read_file(shared: Arc<Shared>, pipe: Arc<Pipe>, session: u32, path: String, codec: Codec) {
+    let mut f = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) => {
+            if shared.session.load(Ordering::SeqCst) == session {
+                let mut now = shared.now.lock().unwrap();
+                now.state = PlayState::Error;
+                now.error = format!("{e}");
+            }
+            return;
+        }
+    };
+    // ID3v2 etiketini atla (kapak resmi vb. çözücüyü şaşırtmasın)
+    let mut h = [0u8; 10];
+    if f.read_exact(&mut h).is_ok() && &h[..3] == b"ID3" {
+        let sz = h[6..10].iter().fold(0u64, |a, &b| (a << 7) | (b & 0x7f) as u64);
+        let _ = f.seek(SeekFrom::Start(10 + sz));
+    } else {
+        let _ = f.seek(SeekFrom::Start(0));
+    }
+    pipe.begin(Job { session, codec });
+    let mut buf = vec![0u8; 4096];
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if !pipe.write(session, &buf[..n]) {
+                    return;
+                }
+            }
+            Err(e) => {
+                error!("Dosya okunamadı: {e}");
+                break;
+            }
+        }
+    }
+    pipe.set_eof(session);
 }
 
 fn stop(shared: &Shared, pipe: &Pipe) {

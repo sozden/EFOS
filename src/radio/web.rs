@@ -186,6 +186,7 @@ pub fn register(
             let cmd = match c {
                 "play" => num("i").map(|i| Command::Play(i.max(0) as usize)),
                 "stop" => Some(Command::Stop),
+                "file" => num("i").map(|i| Command::PlayFile(i.max(0) as usize)),
                 "toggle" => Some(Command::Toggle),
                 "next" => Some(Command::Next),
                 "prev" => Some(Command::Prev),

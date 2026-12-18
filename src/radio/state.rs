@@ -282,6 +282,8 @@ impl View {
 #[derive(Debug, Clone)]
 pub enum Command {
     Play(usize),
+    /// Müzik kuyruğundaki (player::QUEUE) dosyayı çal
+    PlayFile(usize),
     Stop,
     Toggle,
     Next,
