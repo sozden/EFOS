@@ -716,6 +716,12 @@ mod audio {
         let mut dec = Decim4::new();
         let mut iq = IqDemod::new();
         let mut fft: Option<crate::dsp::Analyzer> = None;
+        // Panadapter yakınlaştırması: ayar frekansı 0 Hz'e indirilip seyreltilir
+        let (mut zoom, mut if_hz) = (1u32, 0u32);
+        let mut zdec: Option<crate::iq::Decim> = None;
+        // CW çözücü: ayar frekansındaki sinyal → 700 Hz ton, 6 kHz
+        let mut cw: Option<(crate::iq::Demod, crate::cwdec::Decoder)> = None;
+        let mut cw_t = Instant::now();
         let mut out: Vec<f32> = Vec::with_capacity(256);
         let (mut peak, mut t_log) = (0f32, Instant::now());
         while !stop.load(Relaxed) {
@@ -732,16 +738,50 @@ mod audio {
             let pan = iq_mode && crate::dsp::ACTIVE.load(Relaxed);
             if pan && fft.is_none() {
                 fft = Some(crate::dsp::Analyzer::new());
+                zoom = 0; // aşağıda yeniden kurulsun
             } else if !pan && fft.is_some() {
                 fft = None;
+                zdec = None;
             }
+            let want_z = crate::dsp::ZOOM.load(Relaxed).clamp(1, 16);
+            let want_if = crate::dsp::IF_HZ.load(Relaxed);
+            if let Some(a) = fft.as_mut() {
+                if want_z != zoom || want_if != if_hz {
+                    let center = want_if as f32;
+                    zdec = (want_z > 1).then(|| crate::iq::Decim::new(center, want_z as usize));
+                    a.set_zoom(want_z, if want_z > 1 { center } else { 0.0 });
+                }
+            }
+            let cw_on = pan && crate::cwdec::ON.load(Relaxed);
+            if cw_on && (cw.is_none() || want_if != if_hz) {
+                cw = Some((
+                    crate::iq::Demod::new(want_if as f32, 900.0, 8, 700.0, 100.0),
+                    crate::cwdec::Decoder::new(700.0, true, 6),
+                ));
+            } else if !cw_on && cw.is_some() {
+                cw = None;
+            }
+            zoom = want_z;
+            if_hz = want_if;
             for f in buf[..got - got % frame].chunks_exact(frame) {
                 let v = sample(&f[..sub], sub);
                 peak = peak.max(v.abs());
                 let a = if iq_mode {
                     let q = sample(&f[sub..2 * sub], sub);
                     if let Some(a) = fft.as_mut() {
-                        a.push(v, q);
+                        match zdec.as_mut() {
+                            Some(z) => {
+                                if let Some((zi, zq)) = z.push(v, q) {
+                                    a.push(zi, zq);
+                                }
+                            }
+                            None => a.push(v, q),
+                        }
+                    }
+                    if let Some((dm, dc)) = cw.as_mut() {
+                        if let Some(s) = dm.push(v, q) {
+                            dc.push(s);
+                        }
                     }
                     iq.push(v, q)
                 } else {
@@ -749,6 +789,28 @@ mod audio {
                 };
                 if let Some(a) = a {
                     out.push(a);
+                }
+            }
+            // CW çözücü çıktısını ~10 kez/s paylaş
+            if let Some((_, dc)) = cw.as_mut() {
+                if cw_t.elapsed() >= Duration::from_millis(100) {
+                    cw_t = Instant::now();
+                    if !dc.out.is_empty() {
+                        let mut t = crate::cwdec::TEXT.lock().unwrap();
+                        t.push_str(&dc.out);
+                        if t.len() > 400 {
+                            let cut = t.len() - 300;
+                            let cut = (cut..t.len()).find(|&i| t.is_char_boundary(i)).unwrap_or(t.len());
+                            t.drain(..cut);
+                        }
+                        dc.out.clear();
+                    }
+                    *crate::cwdec::STAT.lock().unwrap() = crate::cwdec::Stat {
+                        wpm: dc.wpm().round() as u32,
+                        tone_hz: dc.freq.round() as u32,
+                        snr_db: dc.snr_db.max(0.0).round() as u32,
+                        key: dc.tone(),
+                    };
                 }
             }
             if out.len() >= 240 {

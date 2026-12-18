@@ -65,6 +65,19 @@ impl Storage {
         Ok(())
     }
 
+    /// Uygulamaların küçük sayısal ayarları (anahtar ≤ 15 karakter)
+    pub fn get_u32(&self, key: &str) -> Option<u32> {
+        self.nvs.lock().unwrap().get_u32(key).ok().flatten()
+    }
+
+    pub fn set_u32(&self, key: &str, v: u32) {
+        if self.get_u32(key) != Some(v) {
+            if let Err(e) = self.nvs.lock().unwrap().set_u32(key, v) {
+                log::warn!("Ayar kaydedilemedi ({key}): {e}");
+            }
+        }
+    }
+
     pub fn tz_min(&self) -> i32 {
         self.nvs.lock().unwrap().get_i32(K_TZ).ok().flatten().unwrap_or(DEFAULT_TZ_MIN)
     }
