@@ -32,6 +32,8 @@ pub struct Files {
     pressed: Option<usize>,
     /// Açık metin dosyası: (ad, satırlar)
     view: Option<(String, Vec<String>)>,
+    /// Açık resim (BMP) yolu
+    image: Option<String>,
     note: String,
     retry_pressed: bool,
     /// "14.2 GB free" gibi
@@ -49,6 +51,7 @@ impl Files {
             dragging: false,
             pressed: None,
             view: None,
+            image: None,
             note: String::new(),
             retry_pressed: false,
             free: String::new(),
@@ -138,8 +141,15 @@ impl Files {
         let pressed = self.pressed;
         let entries = &self.entries;
         let view = &self.view;
+        let image = &self.image;
         self.strip.region(fb, LIST, c::BG, |s, o| {
             let top = LIST.y + o;
+            if let Some(p) = image {
+                if let Err(e) = draw_bmp(s, p, Rect::new(LIST.x, top, LIST.w, LIST.h)) {
+                    gfx::text_c(s, &F_R16, 400, top + 120, &format!("Cannot show image: {e}"), c::AMBER);
+                }
+                return;
+            }
             // Şeridin liste bölgesi dışına taşan satırlar kırpılmalı: önce çiz, sonra
             // üst/alt taşmaları kabuk bölgesine yazılmaz (region yalnız LIST'i kopyalar)
             if let Some((_, lines)) = view {
@@ -192,6 +202,18 @@ impl Files {
             self.load();
             return;
         }
+        if e.name.to_ascii_lowercase().ends_with(".bmp") {
+            match bmp_info(&p) {
+                Ok(_) => {
+                    self.view = Some((e.name.clone(), Vec::new()));
+                    self.image = Some(p);
+                    self.scroll = 0;
+                    self.note.clear();
+                }
+                Err(err) => self.note = format!("Cannot show {}: {err}", e.name),
+            }
+            return;
+        }
         if e.size > MAX_VIEW {
             self.note = format!("{} is too large to show ({})", e.name, sd::human(e.size));
             return;
@@ -224,6 +246,7 @@ impl Files {
 
     fn back(&mut self) {
         if self.view.take().is_some() {
+            self.image = None;
             self.note.clear();
             return;
         }
@@ -237,6 +260,58 @@ impl Files {
             }
         }
     }
+}
+
+/// BMP başlığı: (veri başı, genişlik, yükseklik (+ alttan yukarı), bayt/piksel)
+fn bmp_info(p: &str) -> anyhow::Result<(u64, usize, i32, usize)> {
+    use std::io::Read;
+    let mut h = [0u8; 54];
+    std::fs::File::open(p)?.read_exact(&mut h)?;
+    let u32_at = |i: usize| u32::from_le_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]);
+    if &h[0..2] != b"BM" {
+        anyhow::bail!("not a BMP file");
+    }
+    let (off, w, hh) = (u32_at(10) as u64, u32_at(18) as i32, u32_at(22) as i32);
+    let bpp = u16::from_le_bytes([h[28], h[29]]);
+    let comp = u32_at(30);
+    if !(bpp == 24 || bpp == 32) || !(comp == 0 || (comp == 3 && bpp == 32)) || w <= 0 || w > 4096 || hh == 0 || hh.abs() > 4096 {
+        anyhow::bail!("only 24/32-bit uncompressed BMP");
+    }
+    Ok((off, w as usize, hh, bpp as usize / 8))
+}
+
+/// BMP'yi alana sığacak biçimde (gerekirse küçülterek) ortalayıp çizer.
+/// Satır satır okunur: tüm resim belleğe alınmaz.
+fn draw_bmp(fb: &mut Framebuffer, p: &str, area: Rect) -> anyhow::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let (off, w, h, bpp) = bmp_info(p)?;
+    let ha = h.unsigned_abs() as usize;
+    let row = (w * bpp).div_ceil(4) * 4;
+    let k = (area.w as f32 / w as f32).min(area.h as f32 / ha as f32).min(1.0);
+    let (dw, dh) = (((w as f32 * k) as i32).max(1), ((ha as f32 * k) as i32).max(1));
+    let (x0, y0) = (area.x + (area.w - dw) / 2, area.y + (area.h - dh) / 2);
+    let mut f = std::io::BufReader::with_capacity(4096, std::fs::File::open(p)?);
+    let mut line = vec![0u8; row];
+    let mut last_sy = usize::MAX;
+    for dy in 0..dh {
+        let sy = (dy as usize * ha / dh as usize).min(ha - 1);
+        if sy != last_sy {
+            let fy = if h > 0 { ha - 1 - sy } else { sy };
+            f.seek(SeekFrom::Start(off + (fy * row) as u64))?;
+            f.read_exact(&mut line)?;
+            last_sy = sy;
+        }
+        let y = y0 + dy;
+        if y < 0 || y >= fb.h as i32 {
+            continue;
+        }
+        for dx in 0..dw {
+            let sx = (dx as usize * w / dw as usize).min(w - 1) * bpp;
+            let (b, g, r) = (line[sx] as u16, line[sx + 1] as u16, line[sx + 2] as u16);
+            fb.buf[y as usize * W + (x0 + dx) as usize] = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+        }
+    }
+    Ok(())
 }
 
 /// Metni satırlara böler, genişliği aşan satırları sözcük sınırından kırar
