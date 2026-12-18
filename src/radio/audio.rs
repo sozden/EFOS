@@ -109,6 +109,15 @@ pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, speaker:
         idle = 0;
         let session = job.session;
         let alive = || pipe.current().map(|j| j.session) == Some(session);
+        // Yayın görevi vazgeçti (akış bitti, veri yok) ama iş duruyor: yeni iş ya da
+        // veri gelene kadar bekle. Beklemeden dönmek bu görevi sonsuz döngüye sokup
+        // çekirdeği kilitliyordu.
+        if pipe.is_eof() && pipe.len() == 0 {
+            while alive() && pipe.is_eof() && pipe.len() == 0 {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            continue;
+        }
 
         let mut dec = match Decoder::new(job.codec) {
             Ok(d) => d,
