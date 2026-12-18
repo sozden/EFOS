@@ -3,6 +3,7 @@
 //! uygulama yalnız altındaki alanı (y ≥ HEADER) kullanır.
 
 pub mod clock;
+pub mod dx;
 pub mod files;
 pub mod placeholder;
 pub mod prop;
@@ -89,7 +90,7 @@ pub static APPS: [AppInfo; 12] = [
     AppInfo { id: "radio", name: "Radio", icon: Icon::Radio, colors: (0xe0632f, 0xb0421c), ready: true, full: true, make: |_| Box::new(radio::RadioApp) },
     AppInfo { id: "meters", name: "Meters", icon: Icon::Meter, colors: (0xd8a43a, 0xa87a1e), ready: false, full: false, make: ph },
     AppInfo { id: "prop", name: "Propagation", icon: Icon::Globe, colors: (0x2fb08a, 0x1c8064), ready: true, full: false, make: |_| Box::new(prop::Prop::new()) },
-    AppInfo { id: "dx", name: "DX Cluster", icon: Icon::Dx, colors: (0x8a5ae0, 0x6236b0), ready: false, full: false, make: ph },
+    AppInfo { id: "dx", name: "DX Cluster", icon: Icon::Dx, colors: (0x8a5ae0, 0x6236b0), ready: true, full: false, make: |_| Box::new(dx::DxApp::new()) },
     AppInfo { id: "ft8", name: "FT8 Log", icon: Icon::Ft8, colors: (0x3a9ab0, 0x1e7084), ready: false, full: false, make: ph },
     AppInfo { id: "clock", name: "Clock", icon: Icon::Clock, colors: (0x5a6170, 0x3a404c), ready: true, full: false, make: |_| Box::new(clock::Clock::new()) },
     AppInfo { id: "cw", name: "CW Trainer", icon: Icon::Key, colors: (0xc94a6e, 0x99304f), ready: false, full: false, make: ph },

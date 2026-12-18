@@ -1,0 +1,278 @@
+//! DX Cluster hizmeti: telnet ile cluster'a bağlanır, ilanları (spot) toplar.
+//!
+//! İlk açılışta başlar ve arka planda bağlı kalır; kopunca yeniden bağlanır.
+//! Ülke adı AD1C'nin cty.dat dosyasından (flash'a gömülü) en uzun önek
+//! eşleşmesiyle bulunur.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use log::{info, warn};
+
+pub const HOST: &str = "dxc.ve7cc.net";
+const PORT: u16 = 23;
+const MAX_SPOTS: usize = 150;
+
+static CTY: &str = include_str!("../assets/cty.dat");
+
+#[derive(Clone)]
+pub struct Spot {
+    /// "HHMM" UTC
+    pub time: String,
+    pub khz: f64,
+    pub dx: String,
+    pub spotter: String,
+    pub comment: String,
+    pub country: &'static str,
+}
+
+#[derive(Default)]
+pub struct Store {
+    pub spots: VecDeque<Spot>,
+    pub status: String,
+    pub gen: u32,
+}
+
+pub fn store() -> &'static Mutex<Store> {
+    static S: OnceLock<Mutex<Store>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(Store { status: "connecting…".into(), ..Default::default() }))
+}
+
+fn set_status(s: &str) {
+    let mut st = store().lock().unwrap();
+    st.status = s.to_string();
+    st.gen += 1;
+}
+
+/// Hizmeti bir kez başlatır
+pub fn start(call: String) {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    if STARTED.set(()).is_err() {
+        return;
+    }
+    let call = Arc::new(call);
+    let r = crate::task::spawn_psram(c"dxc", 12 * 1024, 3, esp_idf_svc::hal::cpu::Core::Core0, move || {
+        let mut wait = 5;
+        loop {
+            match session(&call) {
+                Ok(()) => {
+                    warn!("DX cluster bağlantısı kapandı");
+                    wait = 5;
+                }
+                Err(e) => {
+                    warn!("DX cluster: {e}");
+                    set_status(&format!("offline: {e}"));
+                    wait = (wait * 2).min(120);
+                }
+            }
+            std::thread::sleep(Duration::from_secs(wait));
+        }
+    });
+    if r.is_err() {
+        set_status("no memory for connection");
+    }
+}
+
+fn session(call: &str) -> std::io::Result<()> {
+    set_status("connecting…");
+    let addr = (HOST, PORT)
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| std::io::Error::other("no address"))?;
+    let mut sock = TcpStream::connect_timeout(&addr, Duration::from_secs(10))?;
+    sock.set_read_timeout(Some(Duration::from_secs(15)))?;
+
+    // Giriş isteğini bekle ("login:" ya da "call:")
+    let mut banner = Vec::new();
+    let mut buf = [0u8; 512];
+    loop {
+        let n = sock.read(&mut buf)?;
+        if n == 0 {
+            return Err(std::io::Error::other("closed during login"));
+        }
+        banner.extend_from_slice(&buf[..n]);
+        let t = String::from_utf8_lossy(&banner).to_ascii_lowercase();
+        if t.contains("login:") || t.contains("call:") {
+            break;
+        }
+        if banner.len() > 16 * 1024 {
+            return Err(std::io::Error::other("no login prompt"));
+        }
+    }
+    // İnsan ilanları: RBN CW ilanları kapalı; son 40 ilanı iste
+    sock.write_all(format!("{call}\r\n").as_bytes())?;
+    std::thread::sleep(Duration::from_secs(2));
+    sock.write_all(b"set/nocw\r\nsh/dx 40\r\n")?;
+    info!("DX cluster: {HOST} bağlandı ({call})");
+    set_status("connected");
+
+    sock.set_read_timeout(Some(Duration::from_secs(300)))?;
+    let mut r = BufReader::new(sock);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match r.read_until(b'\n', &mut line) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                // Sessizlik: bağlantı canlı mı diye boş satır gönder
+                r.get_mut().write_all(b"\r\n")?;
+                continue;
+            }
+            Err(e) => return Err(e),
+        }
+        let text = String::from_utf8_lossy(&line);
+        if let Some(sp) = parse(text.trim_end()) {
+            let mut st = store().lock().unwrap();
+            // sh/dx eskiden yeniye değil, yeniden eskiye gelir; zamana göre sırala
+            let pos = st.spots.iter().position(|s| s.time <= sp.time).unwrap_or(st.spots.len());
+            if !st.spots.iter().any(|s| s.dx == sp.dx && (s.khz - sp.khz).abs() < 0.6 && s.time == sp.time) {
+                st.spots.insert(pos, sp);
+                st.spots.truncate(MAX_SPOTS);
+                st.gen += 1;
+            }
+        }
+    }
+}
+
+/// İki biçim:
+/// canlı:  `DX de SP5XYZ:     14025.0  K1ABC        CW 599          0912Z`
+/// sh/dx:  `14025.0  K1ABC      18-Dec-2026 0912Z  CW 599            <SP5XYZ>`
+fn parse(l: &str) -> Option<Spot> {
+    if let Some(rest) = l.strip_prefix("DX de ") {
+        let (spotter, rest) = rest.split_once(':')?;
+        let mut it = rest.split_whitespace();
+        let khz: f64 = it.next()?.parse().ok()?;
+        let dx = it.next()?.to_string();
+        let words: Vec<&str> = it.collect();
+        let (time, comment) = match words.last() {
+            Some(t) if t.len() == 5 && t.ends_with('Z') => (t[..4].to_string(), words[..words.len() - 1].join(" ")),
+            _ => (String::new(), words.join(" ")),
+        };
+        return Some(spot(time, khz, dx, spotter.trim().to_string(), comment));
+    }
+    let mut it = l.split_whitespace();
+    let khz: f64 = it.next()?.parse().ok()?;
+    if khz < 1000.0 {
+        return None;
+    }
+    let dx = it.next()?.to_string();
+    let date = it.next()?;
+    if date.len() < 9 || !date.contains('-') {
+        return None;
+    }
+    let t = it.next()?;
+    if t.len() != 5 || !t.ends_with('Z') {
+        return None;
+    }
+    let words: Vec<&str> = it.collect();
+    let (spotter, comment) = match words.last() {
+        Some(s) if s.starts_with('<') && s.ends_with('>') => {
+            (s.trim_matches(|c| c == '<' || c == '>').to_string(), words[..words.len() - 1].join(" "))
+        }
+        _ => (String::new(), words.join(" ")),
+    };
+    Some(spot(t[..4].to_string(), khz, dx, spotter, comment))
+}
+
+fn spot(time: String, khz: f64, dx: String, spotter: String, comment: String) -> Spot {
+    let country = country(&dx);
+    Spot { time, khz, dx, spotter, comment, country }
+}
+
+/// kHz → bant adı
+pub fn band(khz: f64) -> Option<&'static str> {
+    const B: [(f64, f64, &str); 12] = [
+        (1800.0, 2000.0, "160"),
+        (3500.0, 4000.0, "80"),
+        (5250.0, 5450.0, "60"),
+        (7000.0, 7300.0, "40"),
+        (10100.0, 10150.0, "30"),
+        (14000.0, 14350.0, "20"),
+        (18068.0, 18168.0, "17"),
+        (21000.0, 21450.0, "15"),
+        (24890.0, 24990.0, "12"),
+        (28000.0, 29700.0, "10"),
+        (50000.0, 54000.0, "6"),
+        (144000.0, 148000.0, "2"),
+    ];
+    B.iter().find(|(lo, hi, _)| khz >= *lo && khz <= *hi).map(|b| b.2)
+}
+
+// ---------------------------------------------------------------- ülke
+
+/// Çağrı işaretinin ülkesi (cty.dat, en uzun önek; "=" tam eşleşme)
+pub fn country(call: &str) -> &'static str {
+    static CACHE: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let call = call.to_ascii_uppercase();
+    if let Some(c) = cache.lock().unwrap().get(&call) {
+        return c;
+    }
+    let found = lookup(&base_call(&call), &call);
+    let mut m = cache.lock().unwrap();
+    if m.len() > 400 {
+        m.clear();
+    }
+    m.insert(call, found);
+    found
+}
+
+/// Taşınabilir ekleri ayıkla: K1ABC/P → K1ABC, DL/K1ABC → DL, K1ABC/3 → K1ABC
+fn base_call(call: &str) -> String {
+    let parts: Vec<&str> = call.split('/').collect();
+    match parts.as_slice() {
+        [one] => one.to_string(),
+        [a, b] => {
+            let suffix = ["P", "M", "MM", "AM", "QRP", "A", "B"];
+            if suffix.contains(b) || (b.len() == 1 && b.chars().all(|c| c.is_ascii_digit())) {
+                a.to_string()
+            } else if a.len() <= b.len() {
+                a.to_string()
+            } else {
+                b.to_string()
+            }
+        }
+        [a, b, ..] => if a.len() <= b.len() { a.to_string() } else { b.to_string() },
+        [] => String::new(),
+    }
+}
+
+fn lookup(base: &str, full: &str) -> &'static str {
+    let mut best: (usize, &'static str) = (0, "");
+    let mut name: &'static str = "";
+    let mut in_list = false;
+    for line in CTY.lines() {
+        if !in_list {
+            // Ülke satırı: "Ad:  cq:  itu: ..."
+            if let Some(i) = line.find(':') {
+                name = line[..i].trim();
+                in_list = true;
+            }
+            continue;
+        }
+        let end = line.trim_end().ends_with(';');
+        for tok in line.split([',', ';']) {
+            let tok = tok.trim();
+            if tok.is_empty() {
+                continue;
+            }
+            // Ek bilgileri at: (cq) [itu] <lat/lon> {kıta} ~tz~
+            let t = tok.split(['(', '[', '<', '{', '~']).next().unwrap_or("");
+            if let Some(exact) = t.strip_prefix('=') {
+                if exact == full {
+                    return name;
+                }
+            } else if base.starts_with(t) && t.len() > best.0 {
+                best = (t.len(), name);
+            }
+        }
+        if end {
+            in_list = false;
+        }
+    }
+    best.1
+}

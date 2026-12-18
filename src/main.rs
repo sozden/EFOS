@@ -11,6 +11,7 @@
 
 mod apps;
 mod board;
+mod dx;
 mod fonts;
 mod logo;
 mod gfx;
