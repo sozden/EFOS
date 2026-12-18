@@ -93,9 +93,9 @@ pub fn tune(hz: u64) {
     }
 }
 
-/// Mod: 1 LSB, 2 USB, 3 CW, 6 DIGI
+/// Mod: 1 LSB, 2 USB, 3 CW, 5 AM (QMX 1_04_001+, yalnız alma), 6 DIGI
 pub fn set_mode(code: u8) {
-    if matches!(code, 1 | 2 | 3 | 6) {
+    if matches!(code, 1 | 2 | 3 | 5 | 6) {
         WRITES.lock().unwrap().push(format!("MD{code};"));
         STATE.lock().unwrap().mode = mode_name(&code.to_string()).to_string();
         GEN.fetch_add(1, Relaxed);

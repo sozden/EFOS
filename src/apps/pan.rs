@@ -24,8 +24,8 @@ const HZ_PX: i64 = 60;
 const RANGE_DB: f32 = 60.0;
 const LO_HALF: usize = 12;
 
-const MODES: [(&str, u8); 4] = [("LSB", 1), ("USB", 2), ("CW", 3), ("DIGI", 6)];
-const BAND_BTN: Rect = Rect::new(16 + 4 * 78, CHIPS_Y, 96, CHIP_H);
+const MODES: [(&str, u8); 5] = [("LSB", 1), ("USB", 2), ("CW", 3), ("AM", 5), ("DIGI", 6)];
+const BAND_BTN: Rect = Rect::new(16 + 5 * 78, CHIPS_Y, 96, CHIP_H);
 
 struct Band {
     name: &'static str,
@@ -68,6 +68,8 @@ fn passband(mode: &str) -> Option<(i64, i64)> {
         "USB" | "DIGI" => Some((0, 2700)),
         "LSB" | "DIGI-R" => Some((-2700, 0)),
         "CW" | "CW-R" => Some((-150, 150)),
+        // QMX AM filtresi: taşıyıcının iki yanında 3.2 kHz
+        "AM" => Some((-3200, 3200)),
         _ => None,
     }
 }
@@ -115,6 +117,9 @@ pub struct Pan {
     band_popup: bool,
     note_sig: String,
     pressed: Option<Rect>,
+    /// Ölçeğin çizildiği LO frekansı (değişmedikçe yeniden çizilmez)
+    scale_lo: Option<i64>,
+    gridx: Vec<bool>,
 }
 
 impl Pan {
@@ -134,6 +139,8 @@ impl Pan {
             band_popup: false,
             note_sig: String::new(),
             pressed: None,
+            scale_lo: None,
+            gridx: vec![false; W],
         }
     }
 
@@ -210,6 +217,7 @@ impl Pan {
     }
 
     fn draw_note(&mut self, fb: &mut Framebuffer, n: &str) {
+        self.scale_lo = None;
         gfx::fill(fb, 0, SPEC_Y, W as i32, 480 - SPEC_Y, c::BG);
         gfx::text_c(fb, &F_R18, 400, SPEC_Y + 120, n, c::MU);
         self.wf_dial = None;
@@ -252,66 +260,90 @@ impl Pan {
             self.bottom = want;
         }
 
-        // --- Spektrum ---
+        // --- Spektrum: her piksel karede bir kez, son rengiyle yazılır (titremesiz) ---
         let (y0, h) = (SPEC_Y, SPEC_H);
-        gfx::fill(fb, 0, y0, W as i32, h, rgb(0x070b12));
         let dx = Self::dial_x(&mode);
-        if let Some((a, b)) = passband(&mode) {
-            let (xa, xb) = (dx + (a / HZ_PX) as i32, dx + (b / HZ_PX) as i32);
-            gfx::fill(fb, xa.max(0), y0, (xb - xa).max(2), h, rgb(0x14233a));
-        }
-        // Izgara: 10 dB yatay, 5 kHz dikey
-        for k in 1..6 {
-            gfx::fill(fb, 0, y0 + h * k / 6, W as i32, 1, rgb(0x141c2a));
-        }
+        let pb = passband(&mode).map(|(a, b)| (dx + (a / HZ_PX) as i32, dx + (b / HZ_PX) as i32));
         let lo_hz = freq.map(|f| f as i64 - if_hz(&mode));
+        self.gridx.fill(false);
         if let Some(lo) = lo_hz {
             let left = lo - 400 * HZ_PX;
             let mut g = (left / 5000 + 1) * 5000;
             while g < left + 800 * HZ_PX {
-                let x = ((g - left) / HZ_PX) as i32;
-                gfx::fill(fb, x, y0, 1, h, rgb(0x141c2a));
+                let x = ((g - left) / HZ_PX) as usize;
+                if x < W {
+                    self.gridx[x] = true;
+                }
                 g += 5000;
             }
         }
+        let bottom = self.bottom;
         let to_y = |v: f32| -> i32 {
-            let t = ((v - self.bottom) / RANGE_DB).clamp(0.0, 1.0);
+            let t = ((v - bottom) / RANGE_DB).clamp(0.0, 1.0);
             y0 + h - 2 - (t * (h - 6) as f32) as i32
         };
-        let fill_c = rgb(0x173457);
-        let line_c = rgb(0x7fd4ff);
+        let (bg, bg_pb, grid, grid_pb) = (rgb(0x070b12), rgb(0x14233a), rgb(0x141c2a), rgb(0x1f3049));
+        let (fill_c, fill_pb, line_c) = (rgb(0x173457), rgb(0x21466f), rgb(0x7fd4ff));
+        let cursor = self.cursor;
+        let lo_skip = to_y(self.smooth[(W / 2 + LO_HALF + 1).min(W - 1)]);
         let mut prev = to_y(self.smooth[0]);
         for x in 0..W {
-            if x.abs_diff(W / 2) <= LO_HALF {
-                prev = to_y(self.smooth[(W / 2 + LO_HALF + 1).min(W - 1)]);
-                continue;
+            let xi = x as i32;
+            let in_lo = x.abs_diff(W / 2) <= LO_HALF;
+            let (ty, a, b) = if in_lo {
+                prev = lo_skip;
+                (y0 + h, i32::MAX, i32::MIN)
+            } else {
+                let y = to_y(self.smooth[x]);
+                let (a, b) = if prev < y { (prev, y) } else { (y, prev) };
+                prev = y;
+                (y, a, b)
+            };
+            let in_pb = pb.is_some_and(|(pa, pb)| xi >= pa && xi <= pb);
+            let solid = if xi == dx {
+                Some(c::RED)
+            } else if cursor == Some(xi) {
+                Some(c::AMBER)
+            } else {
+                None
+            };
+            let gx = self.gridx[x];
+            for y in y0..y0 + h {
+                let col = if let Some(s) = solid {
+                    s
+                } else if y >= a && y <= b {
+                    line_c
+                } else if y > ty {
+                    if in_pb { fill_pb } else { fill_c }
+                } else if gx || (y - y0) % (h / 6) == 0 && y > y0 {
+                    if in_pb { grid_pb } else { grid }
+                } else if in_pb {
+                    bg_pb
+                } else {
+                    bg
+                };
+                fb.buf[y as usize * W + x] = col;
             }
-            let y = to_y(self.smooth[x]);
-            gfx::fill(fb, x as i32, y, 1, y0 + h - y, fill_c);
-            let (a, b) = if prev < y { (prev, y) } else { (y, prev) };
-            gfx::fill(fb, x as i32, a, 1, b - a + 1, line_c);
-            prev = y;
         }
-        gfx::fill(fb, dx, y0, 1, h, c::RED);
-        if let Some(cx) = self.cursor {
-            gfx::fill(fb, cx, y0, 1, h, c::AMBER);
-            if let Some(f) = freq {
-                let t = fmt_freq(Self::x_to_freq(cx, f, &mode));
-                let tx = if cx > 650 { cx - 8 - gfx::text_w(&F_B14, &t) } else { cx + 8 };
-                gfx::text(fb, &F_B14, tx, y0 + 18, &t, c::AMBER);
-            }
+        if let (Some(cx), Some(f)) = (cursor, freq) {
+            let t = fmt_freq(Self::x_to_freq(cx, f, &mode));
+            let tx = if cx > 650 { cx - 8 - gfx::text_w(&F_B14, &t) } else { cx + 8 };
+            gfx::text(fb, &F_B14, tx, y0 + 18, &t, c::AMBER);
         }
 
-        // --- Ölçek ---
-        gfx::fill(fb, 0, SCALE_Y, W as i32, SCALE_H, rgb(0x0e141f));
-        if let Some(lo) = lo_hz {
-            let left = lo - 400 * HZ_PX;
-            let mut g = (left / 5000 + 1) * 5000;
-            while g < left + 800 * HZ_PX {
-                let x = ((g - left) / HZ_PX) as i32;
-                let t = format!("{}.{:03}", g / 1_000_000, (g / 1000) % 1000);
-                gfx::text_c(fb, &F_R14, x, SCALE_Y + 14, &t, c::MU);
-                g += 5000;
+        // --- Ölçek: yalnız frekans değişince ---
+        if lo_hz != self.scale_lo {
+            self.scale_lo = lo_hz;
+            gfx::fill(fb, 0, SCALE_Y, W as i32, SCALE_H, rgb(0x0e141f));
+            if let Some(lo) = lo_hz {
+                let left = lo - 400 * HZ_PX;
+                let mut g = (left / 5000 + 1) * 5000;
+                while g < left + 800 * HZ_PX {
+                    let x = ((g - left) / HZ_PX) as i32;
+                    let t = format!("{}.{:03}", g / 1_000_000, (g / 1000) % 1000);
+                    gfx::text_c(fb, &F_R14, x, SCALE_Y + 14, &t, c::MU);
+                    g += 5000;
+                }
             }
         }
 
@@ -425,6 +457,7 @@ impl App for Pan {
                 if y >= SPEC_Y || BAND_BTN.hit(x, y) {
                     self.band_popup = false;
                     self.note_sig.clear();
+                    self.scale_lo = None;
                     self.wf_dial = None;
                     gfx::fill(fb, 0, SPEC_Y, W as i32, 480 - SPEC_Y, rgb(0x070b12));
                     gfx::fill(fb, 0, WF_Y, W as i32, WF_H, 0);
