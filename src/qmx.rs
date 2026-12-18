@@ -80,6 +80,25 @@ static AUDIO_GONE: AtomicBool = AtomicBool::new(false);
 /// QMX I/Q modunda mı (Q91): ses yerine I/Q gelir, FT8 için çözülmesi gerekir
 static IQ_MODE: AtomicBool = AtomicBool::new(false);
 
+/// Hoparlör (ses kartı) çalmak istiyor: USB host kanalları yetmediği için
+/// (S3'te 8 kanal) QMX ses girişi bu sürede kapatılır, sonra yeniden açılır.
+static SPK_WANT: AtomicBool = AtomicBool::new(false);
+static AUDIO_ON: AtomicBool = AtomicBool::new(false);
+
+/// Ses kartı akışı başlamadan önce çağrılır; QMX sesi kapanana dek (≤1.5 s) bekler.
+pub fn speaker_claim() {
+    SPK_WANT.store(true, Relaxed);
+    let t = Instant::now();
+    while AUDIO_ON.load(Relaxed) && t.elapsed() < Duration::from_millis(1500) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Ses kartı akışı durdu: QMX sesi yeniden açılabilir.
+pub fn speaker_release() {
+    SPK_WANT.store(false, Relaxed);
+}
+
 /// USB tanı istemcisi QMX'i gördü
 pub fn attached(addr: u8) {
     info!("QMX takıldı (adres {addr})");
@@ -245,15 +264,27 @@ fn run() {
             if let Some(a) = audio.take() {
                 a.close();
             }
+            AUDIO_ON.store(false, Relaxed);
+        }
+        if SPK_WANT.load(Relaxed) {
+            if let Some(a) = audio.take() {
+                info!("QMX ses girişi hoparlör için kapatıldı (FT8 duraklar)");
+                a.close();
+                audio_retry = Instant::now() + Duration::from_secs(1);
+            }
+            AUDIO_ON.store(false, Relaxed);
         }
         // QMX'in ses girişini aç (FT8 için)
-        if audio.is_none() && cat.is_some() && Instant::now() >= audio_retry {
+        if audio.is_none() && cat.is_some() && !SPK_WANT.load(Relaxed) && Instant::now() >= audio_retry {
             let qa = ADDR.load(Relaxed) as u8;
             let found = RX_IFACES.lock().unwrap().iter().copied().find(|&(a, _)| a == qa);
             if let Some((a, i)) = found {
                 audio_retry = Instant::now() + Duration::from_secs(10);
                 match audio::Stream::open(a, i) {
-                    Ok(s) => audio = Some(s),
+                    Ok(s) => {
+                        AUDIO_ON.store(true, Relaxed);
+                        audio = Some(s)
+                    }
                     Err(e) => warn!("QMX ses girişi açılamadı: {e:#}"),
                 }
             }
@@ -264,6 +295,7 @@ fn run() {
             if let Some(a) = audio.take() {
                 a.close();
             }
+            AUDIO_ON.store(false, Relaxed);
             RX_IFACES.lock().unwrap().retain(|&(a, _)| a as u32 != ADDR.load(Relaxed));
             ATTACHED.store(false, Relaxed);
             *STATE.lock().unwrap() = State::default();

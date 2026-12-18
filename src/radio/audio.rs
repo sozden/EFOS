@@ -89,11 +89,24 @@ pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, speaker:
     let mut out: Vec<u8> = Vec::with_capacity(32 * 1024);
     let mut analyzer = Analyzer::new();
 
+    let mut idle = 0u32;
     loop {
         let Some(job) = pipe.wait_job(Duration::from_millis(500)) else {
             shared.clear_vu();
+            // Radyo 3 s boşta ve CW çalmıyorsa ses kartı akışını kapat
+            // (USB kanalı QMX'in sesine/FT8'e geri verilir)
+            idle += 1;
+            if idle >= 6 && !crate::cw::busy() {
+                if let Some(sp) = speaker.lock().unwrap().as_mut() {
+                    if sp.stream.is_some() {
+                        info!("Ses kartı akışı boşta, durduruldu");
+                        sp.stop();
+                    }
+                }
+            }
             continue;
         };
+        idle = 0;
         let session = job.session;
         let alive = || pipe.current().map(|j| j.session) == Some(session);
 

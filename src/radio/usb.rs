@@ -294,12 +294,16 @@ impl Speaker {
             .or_else(|| pick(1))
             .ok_or_else(|| anyhow::anyhow!("ses kartı {rate} Hz 16 bit desteklemiyor"))?;
         let ch = f.channels;
+        crate::qmx::speaker_claim();
         unsafe {
             let mut sc: x::uac_host_stream_config_t = core::mem::zeroed();
             sc.channels = ch;
             sc.bit_resolution = 16;
             sc.sample_freq = rate;
-            esp!(x::uac_host_device_start(self.h as x::uac_host_device_handle_t, &sc))?;
+            if let Err(e) = esp!(x::uac_host_device_start(self.h as x::uac_host_device_handle_t, &sc)) {
+                crate::qmx::speaker_release();
+                return Err(e.into());
+            }
         }
         info!("Ses kartı akışı: {rate} Hz, {ch} kanal, 16 bit");
         self.stream = Some((rate, ch));
@@ -312,6 +316,7 @@ impl Speaker {
             unsafe {
                 x::uac_host_device_stop(self.h as x::uac_host_device_handle_t);
             }
+            crate::qmx::speaker_release();
         }
     }
 
