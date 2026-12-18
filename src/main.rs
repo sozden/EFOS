@@ -12,6 +12,7 @@
 mod apps;
 mod board;
 mod cw;
+mod ft8;
 mod qmx;
 mod dx;
 mod fonts;
@@ -94,6 +95,7 @@ fn main() -> anyhow::Result<()> {
     }
     // QMX (USB CAT): radyo USB host sürücülerini kurduktan sonra
     qmx::start();
+    ft8::start();
 
     // Ana ekran katmanı (Wi-Fi bağlanırken hazırlansın diye önce)
     let mut shell = shell::Shell::new();

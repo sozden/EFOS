@@ -191,6 +191,22 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
         }
     })?;
 
+    // FT8: son çözümler (GET), gömülü kayıtla öz test (POST)
+    server.fn_handler("/api/ft8", Method::Get, |req| -> Result<()> {
+        let st = crate::ft8::STATUS.lock().unwrap().clone();
+        let msgs: Vec<_> = crate::ft8::MSGS.lock().unwrap().iter().take(60).map(|m| json!({
+            "slot": m.slot, "snr": m.snr, "dt": m.dt, "freq": m.freq, "text": m.text, "dial": m.dial,
+        })).collect();
+        send_json(req, 200, &json!({
+            "last_slot": st.last_slot, "count": st.count, "decode_ms": st.decode_ms, "time_ok": st.time_ok,
+            "msgs": msgs,
+        }))
+    })?;
+    server.fn_handler("/api/ft8test", Method::Post, |req| -> Result<()> {
+        crate::ft8::SELFTEST.store(true, Ordering::SeqCst);
+        ok(req)
+    })?;
+
     server.fn_handler("/api/wifi", Method::Get, move |req| -> Result<()> {
         let list = wifi::scanned().lock().unwrap().clone();
         send_json(req, 200, &json!({ "networks": list }))

@@ -101,7 +101,7 @@ fn diag_client() {
                     let (vid, pid, cls) = (d.idVendor, d.idProduct, d.bDeviceClass);
                     info!("USB aygıt {a}: {vid:04x}:{pid:04x} sınıf {cls}");
                     if crate::qmx::is_qmx(vid, pid) {
-                        crate::qmx::attached();
+                        crate::qmx::attached(a);
                     }
                 }
                 let mut cd: *const x::usb_config_desc_t = core::ptr::null();
@@ -159,7 +159,10 @@ unsafe extern "C" fn uac_driver_cb(
     if event == x::uac_host_driver_event_t_UAC_HOST_DRIVER_EVENT_TX_CONNECTED {
         send(Ev::SpeakerFound { addr, iface });
     } else {
-        info!("UAC: adres {addr} arayüz {iface}: olay {event} (mikrofon), kullanılmıyor");
+        info!("UAC: adres {addr} arayüz {iface}: olay {event} (ses girişi)");
+        if event == x::uac_host_driver_event_t_UAC_HOST_DRIVER_EVENT_RX_CONNECTED {
+            crate::qmx::rx_found(addr, iface);
+        }
     }
 }
 

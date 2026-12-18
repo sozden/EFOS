@@ -1,6 +1,6 @@
 [package]
 name = "efos"
-version = "0.9.0"
+version = "0.10.0"
 authors = ["Şadan Özden"]
 edition = "2021"
 license = "MIT"
@@ -45,6 +45,12 @@ remote_component = { name = "espressif/usb_host_cdc_acm", version = "^2" }
 remote_component = { name = "espressif/esp_audio_codec", version = "2.6.2" }
 bindings_header = "src/radio/codec_bindings.h"
 bindings_module = "codec"
+
+# FT8 çözücü: ft8_lib (MIT, kgoba) + sarmalayıcı (esp_idf_svc::sys::ft8), QMXPan'dan
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/ft8w"]
+bindings_header = "components/ft8w/ft8w.h"
+bindings_module = "ft8"
 
 # efos.local adı için mDNS
 [[package.metadata.esp-idf-sys.extra_components]]

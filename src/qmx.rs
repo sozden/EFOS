@@ -73,10 +73,23 @@ pub fn set_fast(on: bool) {
     FAST.store(on, Relaxed)
 }
 
+static ADDR: AtomicU32 = AtomicU32::new(0);
+/// Bildirilen ses girişi arayüzleri (adres, arayüz); QMX'inki seçilir
+static RX_IFACES: Mutex<Vec<(u8, u8)>> = Mutex::new(Vec::new());
+static AUDIO_GONE: AtomicBool = AtomicBool::new(false);
+/// QMX I/Q modunda mı (Q91): ses yerine I/Q gelir, FT8 için çözülmesi gerekir
+static IQ_MODE: AtomicBool = AtomicBool::new(false);
+
 /// USB tanı istemcisi QMX'i gördü
-pub fn attached() {
-    info!("QMX takıldı");
+pub fn attached(addr: u8) {
+    info!("QMX takıldı (adres {addr})");
+    ADDR.store(addr as u32, Relaxed);
     ATTACHED.store(true, Relaxed);
+}
+
+/// UAC sürücüsü bir ses girişi arayüzü bildirdi
+pub fn rx_found(addr: u8, iface: u8) {
+    RX_IFACES.lock().unwrap().push((addr, iface));
 }
 
 /// Yalnız okuma komutlarına izin verilir (gönderme/ayar değiştiren komutlar reddedilir)
@@ -194,6 +207,13 @@ fn apply(st: &mut State, r: &str) -> bool {
         "TQ" => new.tx = v.trim() == "1",
         "PC" => new.power = v.trim().parse().ok(),
         "SW" => new.swr = v.trim().parse::<f32>().ok(),
+        "Q9" => {
+            let on = v.trim() == "1";
+            if IQ_MODE.swap(on, Relaxed) != on {
+                info!("QMX I/Q modu: {}", if on { "açık (FT8 için I/Q çözülecek)" } else { "kapalı (normal ses)" });
+            }
+            return false;
+        }
         _ => return false,
     }
     let changed = new.freq != st.freq || new.mode != st.mode || new.smeter != st.smeter
@@ -217,11 +237,34 @@ fn run() {
     let mut last_poll = Instant::now();
     let mut polls: u32 = 0;
     let mut logged: Vec<String> = Vec::new();
+    let mut audio: Option<audio::Stream> = None;
+    let mut audio_retry = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(50));
+        if AUDIO_GONE.swap(false, Relaxed) {
+            if let Some(a) = audio.take() {
+                a.close();
+            }
+        }
+        // QMX'in ses girişini aç (FT8 için)
+        if audio.is_none() && cat.is_some() && Instant::now() >= audio_retry {
+            let qa = ADDR.load(Relaxed) as u8;
+            let found = RX_IFACES.lock().unwrap().iter().copied().find(|&(a, _)| a == qa);
+            if let Some((a, i)) = found {
+                audio_retry = Instant::now() + Duration::from_secs(10);
+                match audio::Stream::open(a, i) {
+                    Ok(s) => audio = Some(s),
+                    Err(e) => warn!("QMX ses girişi açılamadı: {e:#}"),
+                }
+            }
+        }
         if GONE.swap(false, Relaxed) && cat.is_some() {
             info!("QMX çıkarıldı");
             cat = None;
+            if let Some(a) = audio.take() {
+                a.close();
+            }
+            RX_IFACES.lock().unwrap().retain(|&(a, _)| a as u32 != ADDR.load(Relaxed));
             ATTACHED.store(false, Relaxed);
             *STATE.lock().unwrap() = State::default();
             GEN.fetch_add(1, Relaxed);
@@ -235,7 +278,7 @@ fn run() {
                 Ok(c) => {
                     info!("QMX CAT portu açıldı");
                     RX.lock().unwrap().clear();
-                    c.send("FA;MD;SM;");
+                    c.send("FA;MD;SM;Q9;");
                     cat = Some(c);
                     STATE.lock().unwrap().connected = true;
                     GEN.fetch_add(1, Relaxed);
@@ -256,12 +299,17 @@ fn run() {
             // SM her seferinde; frekans/mod daha seyrek; TX durumu Meters açıkken
             let q = if FAST.load(Relaxed) {
                 if polls % 3 == 0 { "FA;MD;SM;TQ;" } else { "SM;TQ;PC;SW;" }
+            } else if polls % 5 == 0 {
+                "FA;MD;SM;Q9;"
             } else {
                 "FA;MD;SM;"
             };
             if !c.send(q) {
                 warn!("QMX'e yazılamadı");
             }
+        }
+        if let Some(f) = STATE.lock().unwrap().freq {
+            crate::ft8::DIAL.store(f as u32, Relaxed);
         }
         let replies = take_replies();
         if replies.is_empty() {
@@ -281,6 +329,261 @@ fn run() {
         drop(st);
         if changed {
             GEN.fetch_add(1, Relaxed);
+        }
+    }
+}
+
+/// QMX'in USB ses girişi (normal modda alınan ses, 48 kHz) → 12 kHz → FT8
+mod audio {
+    use super::*;
+
+    pub struct Stream {
+        h: usize,
+        stop: std::sync::Arc<AtomicBool>,
+    }
+
+    unsafe extern "C" fn dev_cb(_h: x::uac_host_device_handle_t, event: x::uac_host_device_event_t, _a: *mut c_void) {
+        if event == x::uac_host_device_event_t_UAC_HOST_DRIVER_EVENT_DISCONNECTED {
+            AUDIO_GONE.store(true, Relaxed);
+        }
+    }
+
+    impl Stream {
+        pub fn open(addr: u8, iface: u8) -> anyhow::Result<Self> {
+            unsafe {
+                let mut dc: x::uac_host_device_config_t = core::mem::zeroed();
+                dc.addr = addr;
+                dc.iface_num = iface;
+                dc.buffer_size = 48_000 * 2 * 4 / 10; // ~100 ms
+                dc.buffer_threshold = 0;
+                dc.callback = Some(dev_cb);
+                let mut h: x::uac_host_device_handle_t = null_mut();
+                esp!(x::uac_host_device_open(&dc, &mut h))?;
+                let mut info: x::uac_host_dev_info_t = core::mem::zeroed();
+                esp!(x::uac_host_get_device_info(h, &mut info))?;
+                let mut chosen: Option<(u8, u8, u8)> = None;
+                for alt in 1..=info.iface_alt_num {
+                    let mut p: x::uac_host_dev_alt_param_t = core::mem::zeroed();
+                    if x::uac_host_get_device_alt_param(h, alt, &mut p) != 0 {
+                        continue;
+                    }
+                    let has48 = if p.sample_freq_type > 0 {
+                        let n = (p.sample_freq_type as usize).min(p.__bindgen_anon_1.sample_freq.len());
+                        p.__bindgen_anon_1.sample_freq[..n].contains(&48_000)
+                    } else {
+                        let r = p.__bindgen_anon_1.__bindgen_anon_1;
+                        (r.sample_freq_lower..=r.sample_freq_upper).contains(&48_000)
+                    };
+                    info!("QMX ses alt {alt}: {} kanal, {} bit, 48 kHz {}", p.channels, p.bit_resolution, has48);
+                    if has48 && chosen.is_none() {
+                        chosen = Some((p.channels, p.bit_resolution, p.subframe_size));
+                    }
+                }
+                let Some((ch, bits, sub)) = chosen else {
+                    x::uac_host_device_close(h);
+                    anyhow::bail!("no 48 kHz format");
+                };
+                let mut sc: x::uac_host_stream_config_t = core::mem::zeroed();
+                sc.channels = ch;
+                sc.bit_resolution = bits;
+                sc.sample_freq = 48_000;
+                if let Err(e) = esp!(x::uac_host_device_start(h, &sc)) {
+                    x::uac_host_device_close(h);
+                    return Err(e.into());
+                }
+                info!("QMX ses akışı: 48 kHz, {ch} kanal, {bits} bit");
+                let stop = std::sync::Arc::new(AtomicBool::new(false));
+                let st = stop.clone();
+                let hu = h as usize;
+                crate::task::spawn_psram(c"qmx_rx", 10 * 1024, 6, esp_idf_svc::hal::cpu::Core::Core1, move || {
+                    reader(hu, ch as usize, sub as usize, st)
+                })?;
+                Ok(Self { h: hu, stop })
+            }
+        }
+
+        pub fn close(self) {
+            self.stop.store(true, Relaxed);
+            std::thread::sleep(Duration::from_millis(150));
+            unsafe {
+                let h = self.h as x::uac_host_device_handle_t;
+                x::uac_host_device_stop(h);
+                x::uac_host_device_close(h);
+            }
+            info!("QMX ses akışı kapatıldı");
+        }
+    }
+
+    fn sample(b: &[u8], sub: usize) -> f32 {
+        match sub {
+            2 => i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0,
+            3 => (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0,
+            _ => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32 / 2_147_483_648.0,
+        }
+    }
+
+    /// 48 → 12 kHz: 4 kat seyreltme, 33 dallı pencereli sinc alçak geçiren (kesim 4.5 kHz)
+    struct Decim4 {
+        taps: [f32; 33],
+        hist: [f32; 33],
+        pos: usize,
+        n: u32,
+    }
+
+    impl Decim4 {
+        fn new() -> Self {
+            let mut taps = [0f32; 33];
+            let fc = 4_500.0 / 48_000.0;
+            let mut sum = 0.0;
+            for (i, t) in taps.iter_mut().enumerate() {
+                let m = i as f32 - 16.0;
+                let sinc = if m == 0.0 { 2.0 * fc } else { (2.0 * core::f32::consts::PI * fc * m).sin() / (core::f32::consts::PI * m) };
+                let w = 0.54 - 0.46 * (2.0 * core::f32::consts::PI * i as f32 / 32.0).cos();
+                *t = sinc * w;
+                sum += *t;
+            }
+            for t in taps.iter_mut() {
+                *t /= sum;
+            }
+            Self { taps, hist: [0.0; 33], pos: 0, n: 0 }
+        }
+
+        #[inline(never)]
+        fn push(&mut self, x: f32) -> Option<f32> {
+            self.hist[self.pos] = x;
+            self.pos = (self.pos + 1) % 33;
+            self.n += 1;
+            if self.n % 4 != 0 {
+                return None;
+            }
+            let mut acc = 0.0;
+            for k in 0..33 {
+                acc += self.taps[k] * self.hist[(self.pos + k) % 33];
+            }
+            Some(acc)
+        }
+    }
+
+    /// I/Q (48 kHz, ayar frekansı LO+12 kHz'de) → USB sesi 12 kHz:
+    /// ayar+1.5 kHz 0'a indirilir, ±1.7 kHz süzülür, 4 kat seyreltilir,
+    /// sonra 1.5 kHz'e geri çıkarılıp gerçek kısım alınır (ses 0..3 kHz).
+    struct IqDemod {
+        taps: [f32; 129],
+        hi: [f32; 129],
+        hq: [f32; 129],
+        pos: usize,
+        n: u32,
+        lo: (f32, f32),
+        lo_step: (f32, f32),
+        up: (f32, f32),
+        up_step: (f32, f32),
+    }
+
+    impl IqDemod {
+        const IF_HZ: f32 = 12_000.0;
+        const MID: f32 = 1_500.0;
+
+        fn new() -> Self {
+            let mut taps = [0f32; 129];
+            let fc = 1_600.0 / 48_000.0;
+            let mut sum = 0.0;
+            for (i, t) in taps.iter_mut().enumerate() {
+                let m = i as f32 - 64.0;
+                let sinc = if m == 0.0 { 2.0 * fc } else { (2.0 * core::f32::consts::PI * fc * m).sin() / (core::f32::consts::PI * m) };
+                let w = 0.42 - 0.5 * (2.0 * core::f32::consts::PI * i as f32 / 128.0).cos() + 0.08 * (4.0 * core::f32::consts::PI * i as f32 / 128.0).cos();
+                *t = sinc * w;
+                sum += *t;
+            }
+            for t in taps.iter_mut() {
+                *t /= sum;
+            }
+            let ang = |f: f32, rate: f32| {
+                let a = 2.0 * core::f32::consts::PI * f / rate;
+                (a.cos(), a.sin())
+            };
+            Self {
+                taps,
+                hi: [0.0; 129],
+                hq: [0.0; 129],
+                pos: 0,
+                n: 0,
+                lo: (1.0, 0.0),
+                lo_step: ang(-(Self::IF_HZ + Self::MID), 48_000.0),
+                up: (1.0, 0.0),
+                up_step: ang(Self::MID, 12_000.0),
+            }
+        }
+
+        fn rot(p: (f32, f32), s: (f32, f32)) -> (f32, f32) {
+            (p.0 * s.0 - p.1 * s.1, p.0 * s.1 + p.1 * s.0)
+        }
+
+        #[inline(never)]
+        fn push(&mut self, i: f32, q: f32) -> Option<f32> {
+            // Karıştır: (i + jq)·lo
+            let (li, lq) = self.lo;
+            self.hi[self.pos] = i * li - q * lq;
+            self.hq[self.pos] = i * lq + q * li;
+            self.pos = (self.pos + 1) % 129;
+            self.lo = Self::rot(self.lo, self.lo_step);
+            self.n += 1;
+            if self.n % 4 != 0 {
+                return None;
+            }
+            // Fazörün genliği yuvarlama hatasıyla kaymasın
+            let m = (self.lo.0 * self.lo.0 + self.lo.1 * self.lo.1).sqrt();
+            self.lo = (self.lo.0 / m, self.lo.1 / m);
+            let (mut si, mut sq) = (0.0f32, 0.0f32);
+            for k in 0..129 {
+                let j = (self.pos + k) % 129;
+                si += self.taps[k] * self.hi[j];
+                sq += self.taps[k] * self.hq[j];
+            }
+            let (ui, uq) = self.up;
+            self.up = Self::rot(self.up, self.up_step);
+            let m = (self.up.0 * self.up.0 + self.up.1 * self.up.1).sqrt();
+            self.up = (self.up.0 / m, self.up.1 / m);
+            Some(si * ui - sq * uq)
+        }
+    }
+
+    fn reader(h: usize, ch: usize, sub: usize, stop: std::sync::Arc<AtomicBool>) {
+        let frame = ch * sub;
+        let mut buf = vec![0u8; frame * 480]; // 10 ms
+        let mut dec = Decim4::new();
+        let mut iq = IqDemod::new();
+        let mut out: Vec<f32> = Vec::with_capacity(256);
+        let (mut peak, mut t_log) = (0f32, Instant::now());
+        while !stop.load(Relaxed) {
+            let mut got: u32 = 0;
+            let r = unsafe {
+                x::uac_host_device_read(h as x::uac_host_device_handle_t, buf.as_mut_ptr(), buf.len() as u32, &mut got, 50)
+            };
+            if r != 0 && r != esp_idf_svc::sys::ESP_ERR_TIMEOUT {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let got = got as usize;
+            let iq_mode = IQ_MODE.load(Relaxed) && ch >= 2;
+            for f in buf[..got - got % frame].chunks_exact(frame) {
+                let v = sample(&f[..sub], sub);
+                peak = peak.max(v.abs());
+                let a = if iq_mode {
+                    iq.push(v, sample(&f[sub..2 * sub], sub))
+                } else {
+                    dec.push(v)
+                };
+                if let Some(a) = a {
+                    out.push(a);
+                }
+            }
+            if out.len() >= 240 {
+                crate::ft8::feed(core::mem::replace(&mut out, Vec::with_capacity(256)), crate::ft8::now_unix());
+            }
+            if t_log.elapsed() >= Duration::from_secs(30) {
+                info!("QMX ses: tepe {:.1} dBFS", 20.0 * peak.max(1e-9).log10());
+                peak = 0.0;
+                t_log = Instant::now();
+            }
         }
     }
 }
