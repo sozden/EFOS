@@ -56,7 +56,8 @@ struct StaticKey {
 
 pub struct Ui {
     shared: Arc<Shared>,
-    back: Framebuffer,
+    /// Tam ekran çizim katmanı: uygulama şeritleriyle ortak havuzdan
+    back: crate::apps::Strip,
     key: StaticKey,
     accent: u16,
     // Dokunma
@@ -73,10 +74,12 @@ const LIST_COLS: usize = 2;
 const PER_PAGE: usize = LIST_ROWS * LIST_COLS;
 
 impl Ui {
-    pub fn new(shared: Arc<Shared>) -> Self {
-        Self {
+    /// Katman için bellek yoksa None
+    pub fn new(shared: Arc<Shared>) -> Option<Self> {
+        let back = crate::apps::Strip::try_new(0, H)?;
+        Some(Self {
             shared,
-            back: Framebuffer::layer(H, BG),
+            back,
             key: StaticKey { minute: -1, ..Default::default() },
             accent: AMBER,
             down: None,
@@ -84,7 +87,7 @@ impl Ui {
             dragging_volume: false,
             list_page: None,
             deck: Deck::new(),
-        }
+        })
     }
 
     /// EFOS: uygulama yeniden açılınca her şeyi baştan çizdir, dokunma durumunu sil
@@ -104,7 +107,7 @@ impl Ui {
             if key != self.key {
                 self.key = key;
                 self.draw_list();
-                fb.buf.copy_from_slice(self.back.buf);
+                fb.buf.copy_from_slice(self.back.layer.buf);
             }
             // Şelale satırları birikmesin
             self.shared.waterfall.lock().unwrap().clear();
@@ -113,17 +116,17 @@ impl Ui {
         let full = key != self.key;
         if full {
             self.key = key;
-            self.deck.draw_static(&mut self.back, &self.shared, local_hm());
+            self.deck.draw_static(&mut self.back.layer, &self.shared, local_hm());
         }
         let mut rects = Vec::new();
-        self.deck.draw_dynamic(&mut self.back, &self.shared, &mut rects);
+        self.deck.draw_dynamic(&mut self.back.layer, &self.shared, &mut rects);
         // Ses tarafı şelale satırları üretiyor; ekranda yok, birikmesin
         self.shared.waterfall.lock().unwrap().clear();
         if full {
-            fb.buf.copy_from_slice(self.back.buf);
+            fb.buf.copy_from_slice(self.back.layer.buf);
         } else {
             for (x, y, w, h) in rects {
-                gfx::copy_rect(fb, &self.back, x, y, w, h);
+                gfx::copy_rect(fb, &self.back.layer, x, y, w, h);
             }
         }
     }
@@ -170,7 +173,7 @@ impl Ui {
         let stations = self.shared.stations.lock().unwrap().clone();
         let cur = self.key.index;
         let accent = self.accent;
-        let b = &mut self.back;
+        let b = &mut self.back.layer;
         gfx::fill(b, 0, 0, W as i32, H as i32, BG);
         gfx::text(b, &F_B24, 24, 40, "Stations", TEXT);
         let pages = stations.len().div_ceil(PER_PAGE).max(1);

@@ -192,7 +192,13 @@ pub fn kv(fb: &mut Framebuffer, x: i32, w: i32, y: i32, k: &str, v: &str) {
 pub struct Strip {
     pub y0: i32,
     pub layer: Framebuffer,
+    /// Havuzdan alınan tamponun kullanılmayan kuyruğu (bırakılınca birleştirilir)
+    rest: &'static mut [u16],
 }
+
+/// Büyük şeritler tam ekran boyunda ayrılır: uygulama şeritleri (436 satır) ve
+/// radyonun tam ekran katmanı (480 satır) aynı tamponu sırayla kullanır.
+const BIG_ROWS: usize = 480;
 
 /// Kullanılmayan şerit tamponları. `Framebuffer::layer` belleği ömür boyu ayırır
 /// (geri vermez); uygulamalar her açılışta yeni şerit istediği için tamponlar
@@ -201,15 +207,37 @@ static POOL: std::sync::Mutex<Vec<&'static mut [u16]>> = std::sync::Mutex::new(V
 
 impl Strip {
     pub fn new(y0: i32, h: usize) -> Self {
+        Self::try_new(y0, h).expect("şerit tamponu için bellek yok")
+    }
+
+    /// Bellek yoksa None (çökmek yerine uyarı gösterilebilir)
+    pub fn try_new(y0: i32, h: usize) -> Option<Self> {
+        let need = h * W;
         let reused = {
             let mut pool = POOL.lock().unwrap();
-            pool.iter().position(|b| b.len() == h * W).map(|i| pool.swap_remove(i))
+            // En küçük yeten tampon (küçük şeritler büyük tamponu kapmasın)
+            pool.iter()
+                .enumerate()
+                .filter(|(_, b)| b.len() >= need && (h >= 400 || b.len() < 400 * W))
+                .min_by_key(|(_, b)| b.len())
+                .map(|(i, _)| i)
+                .map(|i| pool.swap_remove(i))
         };
-        let layer = match reused {
-            Some(buf) => Framebuffer { buf, h },
-            None => Framebuffer::layer(h, c::BG),
+        let buf: &'static mut [u16] = match reused {
+            Some(b) => b,
+            None => {
+                let size = if h >= 400 { BIG_ROWS.max(h) * W } else { need };
+                let mut v: Vec<u16> = Vec::new();
+                if v.try_reserve_exact(size).is_err() {
+                    log::warn!("Şerit için {} KB ayrılamadı", size * 2 / 1024);
+                    return None;
+                }
+                v.resize(size, c::BG);
+                Box::leak(v.into_boxed_slice())
+            }
         };
-        Self { y0, layer }
+        let (a, rest) = buf.split_at_mut(need);
+        Some(Self { y0, layer: Framebuffer { buf: a, h }, rest })
     }
 
     /// Şeridi ekrandaki yerinden doldurur (zemin kopyası), çizdirir, geri yazar.
@@ -310,8 +338,13 @@ pub fn tz_label(min: i32) -> String {
 
 impl Drop for Strip {
     fn drop(&mut self) {
-        let buf = std::mem::take(&mut self.layer.buf);
-        if !buf.is_empty() {
+        let a = std::mem::take(&mut self.layer.buf);
+        let r = std::mem::take(&mut self.rest);
+        let len = a.len() + r.len();
+        if len > 0 {
+            // a ve r aynı tamponun art arda iki parçası: yeniden birleştir
+            let ptr = if a.is_empty() { r.as_mut_ptr() } else { a.as_mut_ptr() };
+            let buf = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
             POOL.lock().unwrap().push(buf);
         }
     }

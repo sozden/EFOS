@@ -77,6 +77,9 @@ fn main() -> anyhow::Result<()> {
         Err(e) => warn!("OTA işaretleme: {e}"),
     }
     let mut fb = lcd::init()?;
+    // Uygulama şeritleri ve radyo ekranı için ortak büyük tampon: bellek
+    // parçalanmadan önce ayrılıp havuza konur
+    drop(apps::Strip::new(apps::HEADER, (480 - apps::HEADER) as usize));
     gfx::fill(&mut fb, 0, 0, lcd::W as i32, lcd::H as i32, gfx::rgb(0x0b0e15));
     gfx::blit_alpha(&mut fb, 320, 110, logo::BIG);
     gfx::text_c(&mut fb, &fonts::F_B28, 400, 320, "EFOS", gfx::rgb(0xeef2f8));

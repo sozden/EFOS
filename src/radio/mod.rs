@@ -186,11 +186,21 @@ impl Radio {
     }
 
     /// Radio uygulaması açılınca: ekranı baştan çizdirir
-    pub fn ui_enter(&self, fb: &mut Framebuffer) {
+    /// false: ekran katmanı için bellek yok
+    pub fn ui_enter(&self, fb: &mut Framebuffer) -> bool {
         let mut g = self.ui.lock().unwrap();
-        let ui = g.get_or_insert_with(|| ui::Ui::new(self.shared.clone()));
+        if g.is_none() {
+            *g = ui::Ui::new(self.shared.clone());
+        }
+        let Some(ui) = g.as_mut() else { return false };
         ui.reset();
         ui.frame(fb);
+        true
+    }
+
+    /// Radyo ekranından çıkış: katman havuza döner (diğer uygulamalar kullanır)
+    pub fn ui_leave(&self) {
+        *self.ui.lock().unwrap() = None;
     }
 
     pub fn ui_frame(&self, fb: &mut Framebuffer) {

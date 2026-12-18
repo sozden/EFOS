@@ -882,7 +882,14 @@ mod audio {
                 }
             }
             if out.len() >= 240 {
-                crate::ft8::feed(core::mem::replace(&mut out, Vec::with_capacity(256)), crate::ft8::now_unix());
+                // FT8 yalnız USB/DIGI'de anlamlı: diğer modlarda dilim toplanmaz
+                // (her dilim ~360 KB PSRAM tutar)
+                let m = STATE.lock().unwrap().mode.clone();
+                if matches!(m.as_str(), "USB" | "DIGI") {
+                    crate::ft8::feed(core::mem::replace(&mut out, Vec::with_capacity(256)), crate::ft8::now_unix());
+                } else {
+                    out.clear();
+                }
             }
             if t_log.elapsed() >= Duration::from_secs(30) {
                 info!("QMX ses: tepe {:.1} dBFS", 20.0 * peak.max(1e-9).log10());

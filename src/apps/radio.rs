@@ -9,12 +9,25 @@ use crate::lcd::{Framebuffer, H, W};
 
 pub struct RadioApp;
 
+impl Drop for RadioApp {
+    fn drop(&mut self) {
+        if let Some(r) = crate::radio::get() {
+            r.ui_leave();
+        }
+    }
+}
+
 impl App for RadioApp {
     fn enter(&mut self, fb: &mut Framebuffer, _cx: &Ctx) {
         match crate::radio::get() {
             Some(r) => {
-                r.ui_enter(fb);
-                r.autoplay();
+                if r.ui_enter(fb) {
+                    r.autoplay();
+                } else {
+                    gfx::fill(fb, 0, 0, W as i32, H as i32, c::BG);
+                    gfx::text_c(fb, &F_B22, 400, 230, "Not enough memory for the radio screen", c::TX);
+                    gfx::text_c(fb, &F_R16, 400, 262, "Close the Panadapter or wait a moment · swipe up to go home", c::MU);
+                }
             }
             None => {
                 gfx::fill(fb, 0, 0, W as i32, H as i32, c::BG);
