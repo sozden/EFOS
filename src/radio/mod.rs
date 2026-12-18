@@ -56,6 +56,8 @@ pub struct Radio {
     pub card: Mutex<Option<String>>,
     ui: Mutex<Option<ui::Ui>>,
     autoplayed: AtomicBool,
+    /// Ses kartı (CW Trainer da kullanır)
+    pub speaker: SharedSpeaker,
 }
 
 static RADIO: OnceLock<Radio> = OnceLock::new();
@@ -108,6 +110,7 @@ pub fn start(nvs: EspDefaultNvsPartition) -> Result<()> {
         card: Mutex::new(None),
         ui: Mutex::new(None),
         autoplayed: AtomicBool::new(false),
+        speaker: speaker.clone(),
     };
     if RADIO.set(r).is_err() {
         warn!("Radyo hizmeti iki kez başlatıldı");

@@ -117,6 +117,10 @@ pub fn start(
                 let ip = wifi.wifi().sta_netif().get_ip_info()?.ip;
                 info!("Bağlandı, DHCP adresi: {ip}");
                 let ip = pin_ip(&wifi).unwrap_or(ip);
+                // Güç tasarrufu kapalı: kart hep USB'den beslenir; açıkken yanıtlar
+                // işaret aralığını bekliyor (ping 300-1000 ms, ekran görüntüsü kopuyor)
+                let ps = unsafe { esp_idf_svc::sys::esp_wifi_set_ps(esp_idf_svc::sys::wifi_ps_type_t_WIFI_PS_NONE) };
+                info!("Wi-Fi güç tasarrufu kapatıldı ({ps})");
                 let mut net = shared.net.lock().unwrap();
                 net.mode = NetMode::Station;
                 net.ip = ip.to_string();
