@@ -558,7 +558,7 @@ mod audio {
                 let stop = std::sync::Arc::new(AtomicBool::new(false));
                 let st = stop.clone();
                 let hu = h as usize;
-                crate::task::spawn_psram(c"qmx_rx", 10 * 1024, 6, esp_idf_svc::hal::cpu::Core::Core1, move || {
+                crate::task::spawn_psram(c"qmx_rx", 32 * 1024, 6, esp_idf_svc::hal::cpu::Core::Core1, move || {
                     reader(hu, ch as usize, sub as usize, st)
                 })?;
                 Ok(Self { h: hu, stop })
