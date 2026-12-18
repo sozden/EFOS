@@ -436,7 +436,9 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
 
 fn receive_ota(req: &mut Req, len: usize, sh: &Shared) -> Result<()> {
     let mut ota = EspOta::new()?;
-    let mut update = ota.initiate_update()?;
+    // Bölümün tamamını baştan silmek (4 MB) 20 s'yi aşıp bağlantıyı düşürüyordu;
+    // sıralı yazma kipinde her sektör yazılırken silinir.
+    let mut update = ota.initiate_update_with_known_size(esp_idf_svc::sys::OTA_WITH_SEQUENTIAL_WRITES as usize)?;
     let mut buf = vec![0u8; 8192];
     let mut done = 0usize;
     while done < len {
