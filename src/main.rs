@@ -17,6 +17,7 @@ mod cwdec;
 mod iq;
 mod morse;
 mod monitor;
+mod diag;
 mod ft8;
 mod qmx;
 mod dx;
@@ -127,7 +128,9 @@ fn main() -> anyhow::Result<()> {
     let mut last_draw = Instant::now() - Duration::from_secs(1);
     let mut last_mem = Instant::now();
     let mut last_sync = Instant::now();
+    diag::start();
     loop {
+        diag::beat(diag::MAIN, 1);
         // Uzaktan komutlar (web sayfası / testler)
         while let Ok(cmd) = rrx.try_recv() {
             match cmd {
@@ -155,6 +158,7 @@ fn main() -> anyhow::Result<()> {
         }
 
         // Dokunmatik: basma / sürükleme / bırakma olaylarına çevir
+        diag::beat(diag::MAIN, 2);
         if let Some(t) = tp.as_mut() {
             if let Some(pt) = t.poll(&mut i2c) {
                 match (pt, finger) {
@@ -181,11 +185,14 @@ fn main() -> anyhow::Result<()> {
 
         if last_draw.elapsed() >= Duration::from_millis(33) && !lcd::FREEZE.load(Ordering::SeqCst) {
             last_draw = Instant::now();
+            diag::beat(diag::MAIN, 3);
             shell.frame(&mut fb, &cx);
+            diag::beat(diag::MAIN, 4);
         }
 
         if last_sync.elapsed() >= Duration::from_secs(1) {
             last_sync = Instant::now();
+            diag::beat(diag::MAIN, 5);
             radio::sync_net(&shared);
         }
 

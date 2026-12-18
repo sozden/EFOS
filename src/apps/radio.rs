@@ -32,6 +32,19 @@ impl App for RadioApp {
 
     fn touch(&mut self, t: Touch, _fb: &mut Framebuffer, _cx: &Ctx) -> Action {
         if let Some(r) = crate::radio::get() {
+            // Ana ekrana dönüş tuşu
+            let (hx, hy, hw, hh) = crate::radio::ui_c::HOME;
+            let on_home = |x: i32, y: i32| x >= hx && x < hx + hw && y >= hy - 4 && y < hy + hh + 4;
+            if !r.ui_list_open() {
+                match t {
+                    Touch::Down(x, y) | Touch::Move(x, y) if on_home(x, y) => return Action::None,
+                    Touch::Up(x, y) if on_home(x, y) => {
+                        r.ui_touch(None);
+                        return Action::Home;
+                    }
+                    _ => {}
+                }
+            }
             let pt = match t {
                 Touch::Down(x, y) | Touch::Move(x, y) => Some((x.max(0) as u16, y.max(0) as u16)),
                 Touch::Up(..) => None,

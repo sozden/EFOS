@@ -199,6 +199,11 @@ impl Radio {
         }
     }
 
+    /// İstasyon listesi açık mı (EFOS ev tuşu yalnız ana görünümde)
+    pub fn ui_list_open(&self) -> bool {
+        self.ui.lock().unwrap().as_ref().is_some_and(|u| u.list_open())
+    }
+
     /// Dokunma: Some(nokta) basılı / sürükleniyor, None bırakıldı
     pub fn ui_touch(&self, pt: Option<(u16, u16)>) {
         let cmd = self.ui.lock().unwrap().as_mut().and_then(|ui| ui.touch(pt));

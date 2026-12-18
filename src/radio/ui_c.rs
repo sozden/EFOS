@@ -58,6 +58,8 @@ pub const VOL_X0: i32 = 330;
 pub const VOL_X1: i32 = 720;
 // Tuşlar
 pub const BT_Y: i32 = 380;
+/// EFOS ana ekranına dönüş tuşu (VU ile alt tuşlar arasında, solda)
+pub const HOME: (i32, i32, i32, i32) = (16, 341, 116, 32);
 const BT_H: i32 = 84;
 pub const BUTTONS: [(i32, i32); 4] = [(16, 180), (212, 180), (408, 180), (604, 180)];
 
@@ -110,6 +112,14 @@ impl Deck {
 
     /// Durağan kısım: zemin, rozet, şarkı yazısı, kaydırıcı, tuşlar
     pub fn draw_static(&mut self, b: &mut Framebuffer, shared: &Shared, clock: Option<(i32, i32)>) {
+        self.draw_static_inner(b, shared, clock);
+        let (hx, hy, hw, hh) = HOME;
+        crate::gfx::rrect(b, hx, hy, hw, hh, 9, PANEL2);
+        crate::icons::draw(b, crate::icons::Icon::Home, hx + 14, hy + 6, 20, TEXT, 2.0);
+        crate::gfx::text(b, &crate::fonts::F_B16, hx + 44, hy + 22, "Home", TEXT);
+    }
+
+    fn draw_static_inner(&mut self, b: &mut Framebuffer, shared: &Shared, clock: Option<(i32, i32)>) {
         let now = shared.now.lock().unwrap().clone();
         gfx::fill(b, 0, 0, W as i32, H as i32, BG);
 

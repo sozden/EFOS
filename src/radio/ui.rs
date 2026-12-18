@@ -198,6 +198,10 @@ impl Ui {
 
     /// Dokunmatik okuması: `Some(nokta)` parmak ekranda, `None` kalktı.
     /// Oynatıcıya gidecek komutu döndürür.
+    pub fn list_open(&self) -> bool {
+        self.list_page.is_some()
+    }
+
     pub fn touch(&mut self, pt: Option<(u16, u16)>) -> Option<Command> {
         match (pt, self.down) {
             (Some(p), None) => {

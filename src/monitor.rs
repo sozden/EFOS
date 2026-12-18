@@ -18,6 +18,10 @@ pub const RATE: u32 = 12_000;
 static RING: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
 
 /// Ses kartını kullanıyor mu (radyonun boşta kapatıcısı için)
+pub fn ring_locked() -> i32 {
+    crate::diag::locked_pub(&RING)
+}
+
 pub fn busy() -> bool {
     ACTIVE.load(Relaxed)
 }
@@ -61,6 +65,7 @@ fn run() {
     let mut prev = 0f32;
     let mut primed = false;
     loop {
+        crate::diag::beat(crate::diag::MON, 1);
         if blocked() {
             if ACTIVE.swap(false, Relaxed) {
                 info!("QMX dinleme durdu");
@@ -71,6 +76,7 @@ fn run() {
             continue;
         }
         let Some(radio) = crate::radio::get() else { continue };
+        crate::diag::beat(crate::diag::MON, 2);
         // Akışı aç (radyo kapatmışsa yeniden)
         let fmt = {
             let mut g = radio.speaker.lock().unwrap();
@@ -136,9 +142,12 @@ fn run() {
         }
         pos -= chunk.len() as f32;
         prev = *chunk.last().unwrap_or(&0.0);
+        crate::diag::beat(crate::diag::MON, 3);
         let g = radio.speaker.lock().unwrap();
+        crate::diag::beat(crate::diag::MON, 4);
         if let Some(sp) = g.as_ref() {
             sp.write(&out, 100);
         }
+        crate::diag::beat(crate::diag::MON, 5);
     }
 }

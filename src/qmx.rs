@@ -60,6 +60,10 @@ static FAST: AtomicBool = AtomicBool::new(false);
 static PROBE: Mutex<Option<String>> = Mutex::new(None);
 static PROBE_RX: Mutex<String> = Mutex::new(String::new());
 
+pub fn state_locked() -> i32 {
+    crate::diag::locked_pub(&STATE)
+}
+
 pub fn state() -> State {
     STATE.lock().unwrap().clone()
 }
@@ -385,6 +389,7 @@ fn run() {
     let mut audio_retry = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(50));
+        crate::diag::beat(crate::diag::QMX, 1);
         if AUDIO_GONE.swap(false, Relaxed) {
             if let Some(a) = audio.take() {
                 a.close();
@@ -769,9 +774,11 @@ mod audio {
         let (mut peak, mut t_log) = (0f32, Instant::now());
         while !stop.load(Relaxed) {
             let mut got: u32 = 0;
+            crate::diag::beat(crate::diag::READER, 1);
             let r = unsafe {
                 x::uac_host_device_read(h as x::uac_host_device_handle_t, buf.as_mut_ptr(), buf.len() as u32, &mut got, 50)
             };
+            crate::diag::beat(crate::diag::READER, 2);
             if r != 0 && r != esp_idf_svc::sys::ESP_ERR_TIMEOUT {
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -848,6 +855,7 @@ mod audio {
                 }
             }
             if !mon_out.is_empty() {
+                crate::diag::beat(crate::diag::READER, 3);
                 crate::monitor::push(&mon_out);
                 mon_out.clear();
             }
