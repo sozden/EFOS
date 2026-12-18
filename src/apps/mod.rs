@@ -13,6 +13,7 @@ pub mod meters;
 pub mod music;
 pub mod notes;
 pub mod paint;
+pub mod pan;
 pub mod placeholder;
 pub mod prop;
 pub mod radio;
@@ -89,13 +90,14 @@ pub struct AppInfo {
     pub make: fn(&'static AppInfo) -> Box<dyn App>,
 }
 
+#[allow(dead_code)]
 fn ph(i: &'static AppInfo) -> Box<dyn App> {
     Box::new(placeholder::Placeholder::new(i))
 }
 
 /// Ana ekrandaki sıra
 pub static APPS: [AppInfo; 16] = [
-    AppInfo { id: "pan", name: "Panadapter", icon: Icon::Pan, colors: (0x2f7de0, 0x1c58b0), ready: false, full: false, make: ph },
+    AppInfo { id: "pan", name: "Panadapter", icon: Icon::Pan, colors: (0x2f7de0, 0x1c58b0), ready: true, full: false, make: |_| Box::new(pan::Pan::new()) },
     AppInfo { id: "radio", name: "Radio", icon: Icon::Radio, colors: (0xe0632f, 0xb0421c), ready: true, full: true, make: |_| Box::new(radio::RadioApp) },
     AppInfo { id: "meters", name: "Meters", icon: Icon::Meter, colors: (0xd8a43a, 0xa87a1e), ready: true, full: false, make: |_| Box::new(meters::Meters::new()) },
     AppInfo { id: "prop", name: "Propagation", icon: Icon::Globe, colors: (0x2fb08a, 0x1c8064), ready: true, full: false, make: |_| Box::new(prop::Prop::new()) },

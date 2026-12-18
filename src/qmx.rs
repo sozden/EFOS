@@ -80,6 +80,37 @@ static AUDIO_GONE: AtomicBool = AtomicBool::new(false);
 /// QMX I/Q modunda mı (Q91): ses yerine I/Q gelir, FT8 için çözülmesi gerekir
 static IQ_MODE: AtomicBool = AtomicBool::new(false);
 
+/// Panadapter'den alış ayarı: yalnız FA (frekans) ve MD (mod) komutları.
+/// TX komutu buradan asla gönderilmez.
+static WRITES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn tune(hz: u64) {
+    if (100_000..=60_000_000).contains(&hz) {
+        WRITES.lock().unwrap().push(format!("FA{hz:011};"));
+        let mut st = STATE.lock().unwrap();
+        st.freq = Some(hz);
+        GEN.fetch_add(1, Relaxed);
+    }
+}
+
+/// Mod: 1 LSB, 2 USB, 3 CW, 6 DIGI
+pub fn set_mode(code: u8) {
+    if matches!(code, 1 | 2 | 3 | 6) {
+        WRITES.lock().unwrap().push(format!("MD{code};"));
+        STATE.lock().unwrap().mode = mode_name(&code.to_string()).to_string();
+        GEN.fetch_add(1, Relaxed);
+    }
+}
+
+pub fn iq_mode() -> bool {
+    IQ_MODE.load(Relaxed)
+}
+
+/// QMX ses girişi açık mı (radyo/müzik çalarken kapanır)
+pub fn audio_on() -> bool {
+    AUDIO_ON.load(Relaxed)
+}
+
 /// TX ölçüm isteği: (ayar Hz, ton Hz, süre ms) ve sonucu
 static TXTEST: Mutex<Option<(u64, u32, u32)>> = Mutex::new(None);
 static TXRES: Mutex<Option<String>> = Mutex::new(None);
@@ -413,6 +444,13 @@ fn run() {
             *TXRES.lock().unwrap() = Some(r);
             GEN.fetch_add(1, Relaxed);
         }
+        let w: Vec<String> = WRITES.lock().unwrap().drain(..).collect();
+        if !w.is_empty() {
+            let s = w.concat();
+            info!("QMX ayar: {s}");
+            c.send(&s);
+            last_poll = Instant::now(); // eski frekans yanıtı hemen gelmesin
+        }
         if let Some(p) = PROBE.lock().unwrap().take() {
             info!("QMX sorgu: {p}");
             c.send(&p);
@@ -677,6 +715,7 @@ mod audio {
         let mut buf = vec![0u8; frame * 480]; // 10 ms
         let mut dec = Decim4::new();
         let mut iq = IqDemod::new();
+        let mut fft: Option<crate::dsp::Analyzer> = None;
         let mut out: Vec<f32> = Vec::with_capacity(256);
         let (mut peak, mut t_log) = (0f32, Instant::now());
         while !stop.load(Relaxed) {
@@ -689,11 +728,22 @@ mod audio {
             }
             let got = got as usize;
             let iq_mode = IQ_MODE.load(Relaxed) && ch >= 2;
+            // Panadapter açıkken FFT'ye de ver (kapalıyken belleği bırak)
+            let pan = iq_mode && crate::dsp::ACTIVE.load(Relaxed);
+            if pan && fft.is_none() {
+                fft = Some(crate::dsp::Analyzer::new());
+            } else if !pan && fft.is_some() {
+                fft = None;
+            }
             for f in buf[..got - got % frame].chunks_exact(frame) {
                 let v = sample(&f[..sub], sub);
                 peak = peak.max(v.abs());
                 let a = if iq_mode {
-                    iq.push(v, sample(&f[sub..2 * sub], sub))
+                    let q = sample(&f[sub..2 * sub], sub);
+                    if let Some(a) = fft.as_mut() {
+                        a.push(v, q);
+                    }
+                    iq.push(v, q)
                 } else {
                     dec.push(v)
                 };

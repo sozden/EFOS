@@ -12,6 +12,7 @@
 mod apps;
 mod board;
 mod cw;
+mod dsp;
 mod ft8;
 mod qmx;
 mod dx;
