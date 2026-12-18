@@ -17,6 +17,52 @@ use crate::state::{NetMode, Shared};
 
 pub const SETUP_SSID: &str = "EFOS-Setup";
 
+/// Sabit adresin son baytı: ağ 192.168.1.x ise kart hep 192.168.1.31 olur.
+/// DHCP ile bağlanılır, sonra aynı alt ağda bu adrese geçilir (ağ geçidi, maske,
+/// DNS DHCP'den alınır); böylece başka bir ağda da çalışır.
+const FIXED_HOST: u8 = 31;
+
+/// DHCP'den gelen ağ bilgisiyle aynı alt ağda sabit adrese geç
+fn pin_ip(wifi: &Wifi) -> Option<std::net::Ipv4Addr> {
+    use esp_idf_svc::handle::RawHandle;
+    use esp_idf_svc::sys::*;
+    let h = wifi.wifi().sta_netif().handle() as *mut esp_netif_t;
+    unsafe {
+        let mut info: esp_netif_ip_info_t = core::mem::zeroed();
+        if esp_netif_get_ip_info(h, &mut info) != 0 {
+            return None;
+        }
+        let o = info.ip.addr.to_le_bytes();
+        let target = [o[0], o[1], o[2], FIXED_HOST];
+        if info.netmask.addr.to_le_bytes() != [255, 255, 255, 0] {
+            warn!("Alt ağ /24 değil, sabit adres kullanılmıyor");
+            return None;
+        }
+        if o == target {
+            return Some(target.into());
+        }
+        // DNS'leri DHCP durmadan önce sakla
+        let mut dns: [esp_netif_dns_info_t; 2] = core::mem::zeroed();
+        esp_netif_get_dns_info(h, esp_netif_dns_type_t_ESP_NETIF_DNS_MAIN, &mut dns[0]);
+        esp_netif_get_dns_info(h, esp_netif_dns_type_t_ESP_NETIF_DNS_BACKUP, &mut dns[1]);
+        esp_netif_dhcpc_stop(h);
+        info.ip.addr = u32::from_le_bytes(target);
+        if esp_netif_set_ip_info(h, &info) != 0 {
+            warn!("Sabit adres atanamadı, DHCP'ye dönülüyor");
+            esp_netif_dhcpc_start(h);
+            return None;
+        }
+        esp_netif_set_dns_info(h, esp_netif_dns_type_t_ESP_NETIF_DNS_MAIN, &mut dns[0]);
+        if dns[1].ip.u_addr.ip4.addr != 0 {
+            esp_netif_set_dns_info(h, esp_netif_dns_type_t_ESP_NETIF_DNS_BACKUP, &mut dns[1]);
+        }
+    }
+    let ip: std::net::Ipv4Addr = [0, 0, 0, 0].into();
+    let ip = wifi.wifi().sta_netif().get_ip_info().map(|i| i.ip).unwrap_or(ip);
+    info!("Sabit adres: {ip} (DHCP kapalı)");
+    Some(ip)
+}
+
 /// Açılışta taranan ağ adları (kurulum sayfasında listelenir)
 pub fn scanned() -> &'static Mutex<Vec<String>> {
     static S: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
@@ -69,7 +115,8 @@ pub fn start(
             info!("'{ssid}' ağına bağlanılıyor ({attempt}/3)");
             if wifi.connect().is_ok() && wifi.wait_netif_up().is_ok() {
                 let ip = wifi.wifi().sta_netif().get_ip_info()?.ip;
-                info!("Bağlandı, IP: {ip}");
+                info!("Bağlandı, DHCP adresi: {ip}");
+                let ip = pin_ip(&wifi).unwrap_or(ip);
                 let mut net = shared.net.lock().unwrap();
                 net.mode = NetMode::Station;
                 net.ip = ip.to_string();
