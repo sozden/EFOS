@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Wi-Fi updates no longer restart the board halfway: the display interrupt read the
+  PSRAM frame buffer while the flash cache was briefly off (`LCD_RGB_ISR_IRAM_SAFE` off).
+- DX Cluster: the screen redraws at most once a second, and country lookups use a
+  sorted index instead of scanning cty.dat (CPU 0 was fully busy, watchdog warnings).
+- Meters: redraws at most 5 times a second and only when a value changes.
+- Internal RAM: Wi-Fi/lwIP buffers may use PSRAM, only allocations up to 512 bytes
+  are forced into internal RAM, smaller task stacks. Free internal RAM while the
+  radio plays went from 4-9 KB to about 26-37 KB.
+- Smaller firmware (3.85 MB → 3.38 MB): ESP-IDF built for size, LTO for Rust, the FT8
+  self-test recording moved to the SD card (`/efos/ft8_test.wav`).
+- `/api/diag`: free memory and per-task CPU and stack use.
+
 ## 0.13.0 — first public release
 
 - Applications: Panadapter, Radio, Meters, Propagation, DX Cluster, FT8 Log, Clock,

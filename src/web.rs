@@ -134,8 +134,8 @@ struct StationForm {
 
 pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>) -> Result<EspHttpServer<'static>> {
     let mut server = EspHttpServer::new(&Configuration {
-        // Radyo logosu aracı TLS el sıkışması yapar: yığın geniş
-        stack_size: 20 * 1024,
+        // Yığın iç RAM'de; ölçülen en çok kullanım ~3 KB (TLS yok)
+        stack_size: 12 * 1024,
         max_uri_handlers: 40,
         ..Default::default()
     })?;
@@ -173,6 +173,13 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
             )
         })?;
     }
+
+    // Tanı: bellek ve görevler (işlemci payı ?ms süresinde ölçülür)
+    server.fn_handler("/api/diag", Method::Get, |req| -> Result<()> {
+        let uri = req.uri().to_string();
+        let ms = query(&uri, "ms").and_then(|v| v.parse().ok()).unwrap_or(1000);
+        send_json(req, 200, &crate::diag::tasks_json(ms))
+    })?;
 
     // QMX: durum (GET) ve salt okunur CAT sorgusu (POST ?c=SM;)
     server.fn_handler("/api/qmx", Method::Get, |req| -> Result<()> {

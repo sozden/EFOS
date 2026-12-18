@@ -19,7 +19,7 @@ const KEEP: usize = 200;
 
 /// FT8 alma açık mı (QMX sesi gelince hep açık)
 pub static ON: AtomicBool = AtomicBool::new(true);
-/// Gömülü test kaydını çöz (web: POST /api/ft8test)
+/// SD karttaki test kaydını çöz (web: POST /api/ft8test)
 pub static SELFTEST: AtomicBool = AtomicBool::new(false);
 /// Sonuç listesi her değiştiğinde artar (ekran yeniden çizilsin)
 pub static GEN: AtomicU32 = AtomicU32::new(0);
@@ -324,11 +324,19 @@ fn decode(audio: &[i16], block: usize, slot: &str) {
     GEN.fetch_add(1, Ordering::SeqCst);
 }
 
-/// Gömülü kayıt (ft8_lib test seti, WSJT-X 18 mesaj çözüyor) ile çözücü testi
+/// SD karttaki test kaydı (ft8_lib test seti, WSJT-X 18 mesaj çözüyor) ile
+/// çözücü testi. Kayıt yazılımda değil: assets/ft8_test.wav → SD /efos/ft8_test.wav
 fn selftest(block: usize) {
-    static WAV: &[u8] = include_bytes!("../assets/ft8_test.wav");
-    let data = &WAV[44..];
-    let audio: Vec<i16> = data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let path = format!("{}/efos/ft8_test.wav", crate::sd::ROOT);
+    let wav = match std::fs::read(&path) {
+        Ok(w) if w.len() > 44 => w,
+        _ => {
+            warn!("FT8 öz testi: {path} yok");
+            return;
+        }
+    };
+    let audio: Vec<i16> = wav[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    drop(wav);
     info!("FT8 öz testi: {} örnek", audio.len());
     decode(&audio, block, "TEST");
 }

@@ -250,38 +250,68 @@ fn base_call(call: &str) -> String {
     }
 }
 
-fn lookup(base: &str, full: &str) -> &'static str {
-    let mut best: (usize, &'static str) = (0, "");
-    let mut name: &'static str = "";
-    let mut in_list = false;
-    for line in CTY.lines() {
-        if !in_list {
-            // Ülke satırı: "Ad:  cq:  itu: ..."
-            if let Some(i) = line.find(':') {
-                name = line[..i].trim();
-                in_list = true;
-            }
-            continue;
-        }
-        let end = line.trim_end().ends_with(';');
-        for tok in line.split([',', ';']) {
-            let tok = tok.trim();
-            if tok.is_empty() {
+/// cty.dat dizini: önekler ve tam çağrılar, sıralı (bir kez kurulur, ~90 KB PSRAM).
+/// Eskiden her yeni çağrıda 107 KB'lık metin baştan taranıyordu (DX görevi %15 işlemci).
+struct Index {
+    names: Vec<&'static str>,
+    prefix: Vec<(&'static str, u16)>,
+    exact: Vec<(&'static str, u16)>,
+}
+
+fn index() -> &'static Index {
+    static I: OnceLock<Index> = OnceLock::new();
+    I.get_or_init(|| {
+        let mut ix = Index { names: Vec::new(), prefix: Vec::new(), exact: Vec::new() };
+        let mut in_list = false;
+        for line in CTY.lines() {
+            if !in_list {
+                // Ülke satırı: "Ad:  cq:  itu: ..."
+                if let Some(i) = line.find(':') {
+                    ix.names.push(line[..i].trim());
+                    in_list = true;
+                }
                 continue;
             }
-            // Ek bilgileri at: (cq) [itu] <lat/lon> {kıta} ~tz~
-            let t = tok.split(['(', '[', '<', '{', '~']).next().unwrap_or("");
-            if let Some(exact) = t.strip_prefix('=') {
-                if exact == full {
-                    return name;
+            let n = (ix.names.len() - 1) as u16;
+            let end = line.trim_end().ends_with(';');
+            for tok in line.split([',', ';']) {
+                // Ek bilgileri at: (cq) [itu] <lat/lon> {kıta} ~tz~
+                let t = tok.trim().split(['(', '[', '<', '{', '~']).next().unwrap_or("");
+                if let Some(e) = t.strip_prefix('=') {
+                    ix.exact.push((e, n));
+                } else if !t.is_empty() {
+                    ix.prefix.push((t, n));
                 }
-            } else if base.starts_with(t) && t.len() > best.0 {
-                best = (t.len(), name);
+            }
+            if end {
+                in_list = false;
             }
         }
-        if end {
-            in_list = false;
+        // Aynı önek birden çok ülkede varsa ilk geçen kalsın (eski taramayla aynı)
+        ix.prefix.sort_by(|a, b| a.0.cmp(b.0));
+        ix.prefix.dedup_by(|b, a| a.0 == b.0);
+        ix.exact.sort_by(|a, b| a.0.cmp(b.0));
+        ix.exact.dedup_by(|b, a| a.0 == b.0);
+        ix.prefix.shrink_to_fit();
+        ix.exact.shrink_to_fit();
+        ix
+    })
+}
+
+fn lookup(base: &str, full: &str) -> &'static str {
+    let ix = index();
+    let find = |v: &[(&'static str, u16)], k: &str| v.binary_search_by(|e| e.0.cmp(k)).ok().map(|i| ix.names[v[i].1 as usize]);
+    if let Some(n) = find(&ix.exact, full) {
+        return n;
+    }
+    // En uzun önek
+    for len in (1..=base.len()).rev() {
+        if !base.is_char_boundary(len) {
+            continue;
+        }
+        if let Some(n) = find(&ix.prefix, &base[..len]) {
+            return n;
         }
     }
-    best.1
+    ""
 }

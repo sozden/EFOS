@@ -78,3 +78,51 @@ fn run() {
 pub fn locked_pub<T>(m: &std::sync::Mutex<T>) -> i32 {
     locked(m)
 }
+
+/// Görev listesi: yığın boşluğu, yığının yeri (iç RAM / PSRAM), çekirdek ve
+/// `ms` süresindeki işlemci payı (%). Web: GET /api/diag?ms=1000
+pub fn tasks_json(ms: u32) -> serde_json::Value {
+    use esp_idf_svc::sys::{uxTaskGetNumberOfTasks, uxTaskGetSystemState, TaskStatus_t};
+    use serde_json::json;
+    fn snap() -> (Vec<TaskStatus_t>, u32) {
+        let n = unsafe { uxTaskGetNumberOfTasks() } as usize + 4;
+        let mut v: Vec<TaskStatus_t> = Vec::with_capacity(n);
+        let mut total = 0u32;
+        let got = unsafe { uxTaskGetSystemState(v.as_mut_ptr(), n as u32, &mut total) } as usize;
+        unsafe { v.set_len(got) };
+        (v, total)
+    }
+    let (a, ta) = snap();
+    std::thread::sleep(std::time::Duration::from_millis(ms.clamp(100, 5000) as u64));
+    let (b, tb) = snap();
+    let span = tb.wrapping_sub(ta).max(1) as f32;
+    let mut list: Vec<serde_json::Value> = b
+        .iter()
+        .map(|t| {
+            let name = unsafe { core::ffi::CStr::from_ptr(t.pcTaskName) }.to_string_lossy().into_owned();
+            let prev = a.iter().find(|p| p.xHandle == t.xHandle).map(|p| p.ulRunTimeCounter).unwrap_or(t.ulRunTimeCounter);
+            let cpu = t.ulRunTimeCounter.wrapping_sub(prev) as f32 * 100.0 / span;
+            let base = t.pxStackBase as usize;
+            json!({
+                "name": name,
+                "prio": t.uxCurrentPriority,
+                "core": if t.xCoreID > 1 { -1 } else { t.xCoreID as i32 },
+                "free_stack": t.usStackHighWaterMark,
+                "stack_int": base >= 0x3FC0_0000,
+                "cpu": (cpu * 10.0).round() / 10.0,
+            })
+        })
+        .collect();
+    list.sort_by(|x, y| y["cpu"].as_f64().partial_cmp(&x["cpu"].as_f64()).unwrap_or(core::cmp::Ordering::Equal));
+    let caps = |c: u32| unsafe {
+        use esp_idf_svc::sys::extra as e;
+        (e::heap_caps_get_free_size(c), e::heap_caps_get_minimum_free_size(c), e::heap_caps_get_largest_free_block(c))
+    };
+    let (i_free, i_min, i_big) = caps(esp_idf_svc::sys::extra::MALLOC_CAP_INTERNAL);
+    let (p_free, p_min, p_big) = caps(esp_idf_svc::sys::extra::MALLOC_CAP_SPIRAM);
+    json!({
+        "internal": {"free": i_free, "min": i_min, "largest": i_big},
+        "psram": {"free": p_free, "min": p_min, "largest": p_big},
+        "tasks": list,
+    })
+}

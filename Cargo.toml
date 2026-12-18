@@ -15,6 +15,9 @@ harness = false
 [profile.release]
 opt-level = 3
 debug = true
+# Tek parça bağlama: daha küçük ve hızlı kod (derleme uzar)
+lto = "fat"
+codegen-units = 1
 
 [profile.dev]
 debug = true

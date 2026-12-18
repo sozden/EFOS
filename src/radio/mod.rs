@@ -88,7 +88,7 @@ pub fn start(nvs: EspDefaultNvsPartition) -> Result<()> {
     // Ses görevi: çekirdek 1, yüksek öncelik
     {
         let (sh, pp, st, sp) = (shared.clone(), pipe.clone(), storage.clone(), speaker.clone());
-        crate::task::spawn(c"audio", 16 * 1024, 18, Core::Core1, move || audio::run(sh, pp, st, sp))?;
+        crate::task::spawn(c"audio", 10 * 1024, 18, Core::Core1, move || audio::run(sh, pp, st, sp))?;
     }
     let (tx, rx) = mpsc::channel::<Command>();
     {

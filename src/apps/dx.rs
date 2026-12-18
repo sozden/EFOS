@@ -1,6 +1,6 @@
 //! DX Cluster: canlı DX ilanları, banda göre süzme.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::{c, App, Action, Ctx, Rect, Strip, Touch, HEADER};
 use crate::dx;
@@ -28,6 +28,7 @@ pub struct DxApp {
     pressed: Option<usize>,
     minute: u64,
     started: Instant,
+    last_draw: Instant,
 }
 
 impl DxApp {
@@ -39,10 +40,12 @@ impl DxApp {
             pressed: None,
             minute: 0,
             started: Instant::now(),
+            last_draw: Instant::now() - Duration::from_secs(2),
         }
     }
 
     fn draw(&mut self, fb: &mut Framebuffer) {
+        self.last_draw = Instant::now();
         let (spots, status, total): (Vec<dx::Spot>, String, usize) = {
             let st = dx::store().lock().unwrap();
             let want = BANDS[self.band];
@@ -110,7 +113,10 @@ impl App for DxApp {
     fn tick(&mut self, fb: &mut Framebuffer, _cx: &Ctx) {
         let gen = dx::store().lock().unwrap().gen;
         let minute = self.started.elapsed().as_secs() / 60;
-        if gen != self.gen || minute != self.minute {
+        // Canlı kümede saniyede birkaç ilan gelir: en çok saniyede bir çiz
+        // (her ilanda çizmek işlemci 0'ı doldurup izleme köpeğini tetikliyordu)
+        let due = self.last_draw.elapsed() >= Duration::from_millis(1000);
+        if (gen != self.gen && due) || minute != self.minute {
             self.gen = gen;
             self.minute = minute;
             self.draw(fb);

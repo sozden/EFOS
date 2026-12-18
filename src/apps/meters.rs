@@ -1,6 +1,8 @@
 //! Meters: QMX'ten CAT ile okunan frekans, mod, S-metre ve gönderme ölçümleri.
 //! Yalnız okur; telsizi göndermeye geçirmez.
 
+use std::time::{Duration, Instant};
+
 use super::{c, App, Ctx, Rect, Strip, HEADER};
 use crate::fonts::*;
 use crate::gfx;
@@ -32,11 +34,20 @@ pub struct Meters {
     gen: u32,
     /// Ekranda gösterilen S değeri (yumuşatılmış)
     sm_shown: f32,
+    last_draw: Instant,
+    /// Son çizilen içerik: aynıysa yeniden çizilmez
+    shown: String,
 }
 
 impl Meters {
     pub fn new() -> Self {
-        Self { strip: Strip::new(HEADER, (480 - HEADER) as usize), gen: u32::MAX, sm_shown: 0.0 }
+        Self {
+            strip: Strip::new(HEADER, (480 - HEADER) as usize),
+            gen: u32::MAX,
+            sm_shown: 0.0,
+            last_draw: Instant::now(),
+            shown: String::new(),
+        }
     }
 
     fn draw(&mut self, fb: &mut Framebuffer) {
@@ -44,6 +55,15 @@ impl Meters {
         let sm = st.smeter.map(|v| sm_pos(v as f32)).unwrap_or(0.0);
         self.sm_shown = if sm > self.sm_shown { sm } else { self.sm_shown * 0.7 + sm * 0.3 };
         let smv = self.sm_shown;
+        // Görünen değerler değişmediyse çizme (tam ekran çizimi pahalı)
+        let sig = format!(
+            "{} {:?} {} {:?} {} {:?} {:?} {}",
+            st.connected, st.freq, st.mode, st.smeter, st.tx, st.power, st.swr, (smv * 50.0).round() as i32
+        );
+        if sig == self.shown {
+            return;
+        }
+        self.shown = sig;
         self.strip.draw(fb, |f| {
             let o = -HEADER;
             super::clear_area(f, o);
@@ -148,9 +168,12 @@ impl App for Meters {
     }
 
     fn tick(&mut self, fb: &mut Framebuffer, _cx: &Ctx) {
+        // QMX saniyede 10-15 yanıt verir; her birinde çizmek işlemci 0'ı dolduruyordu.
+        // En çok saniyede 5 kez çiz (S-metre sönümü için değişiklik olmasa da bak)
         let g = qmx::generation();
-        if g != self.gen {
+        if self.last_draw.elapsed() >= Duration::from_millis(200) && (g != self.gen || self.sm_shown > 0.001) {
             self.gen = g;
+            self.last_draw = Instant::now();
             self.draw(fb);
         }
     }

@@ -13,7 +13,8 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+# Yalnız çok küçük ayırmalar iç RAM'e (4096 iken iç RAM yayın sırasında 4-6 KB'a iniyordu)
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
 # Flash yazılırken ekran kaymasın diye kod ve sabitler PSRAM'den çalışır
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
@@ -23,7 +24,11 @@ CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
 # RGB ekran için önerilen önbellek ayarları
 CONFIG_ESP32S3_DATA_CACHE_64KB=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
-CONFIG_LCD_RGB_ISR_IRAM_SAFE=y
+# IRAM_SAFE kapalı: flash eşlenirken (OTA, ana ekran önbelleği) önbellek kısa süre
+# kapanıyor; IRAM'deki ekran kesmesi o anda PSRAM'deki görüntüyü okuyup kartı
+# çökertiyordu ("Cache disabled but cached memory region accessed"). Kapalıyken
+# kesme o süre bekletilir, ekran en çok bir kare kayar.
+CONFIG_LCD_RGB_ISR_IRAM_SAFE=n
 CONFIG_LCD_RGB_RESTART_IN_VSYNC=y
 
 # SD kart (FAT): uzun dosya adları, UTF-8
@@ -32,11 +37,18 @@ CONFIG_FATFS_MAX_LFN=255
 CONFIG_FATFS_API_ENCODING_UTF_8=y
 
 # İşlemci
+# IDF'nin C kodu boyuta göre derlensin (varsayılan -Og: hata ayıklama, büyük ve yavaş)
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# Görev listesi ve işlemci payları (web: /api/diag)
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_FREERTOS_HZ=1000
 
 # Yığınlar
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+# Ana döngü: ölçülen en çok kullanım ~5 KB
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
 CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8192
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
 
@@ -56,6 +68,8 @@ CONFIG_HTTPD_MAX_URI_LEN=512
 CONFIG_LWIP_SNTP_UPDATE_DELAY=3600000
 
 # --- Radyo (Radio Touch) ---
+# Wi-Fi ve lwIP tamponları PSRAM'den alınabilsin: yayın akarken iç RAM 4-6 KB'a iniyordu
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # Akış için geniş TCP penceresi ve alma tamponları
 CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=64
 CONFIG_HTTP_BUF_SIZE=2048
