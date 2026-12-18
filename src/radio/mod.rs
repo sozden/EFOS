@@ -12,6 +12,7 @@
 pub mod art;
 pub mod audio;
 pub mod decoder;
+pub mod dotfont;
 pub mod fonts;
 pub mod gfx;
 pub mod hls;
@@ -26,6 +27,7 @@ pub mod stream;
 pub mod text;
 pub mod tone;
 pub mod ui;
+pub mod ui_c;
 pub mod usb;
 pub mod weather;
 pub mod web;

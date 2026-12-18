@@ -17,6 +17,10 @@ use crate::radio::gfx::{self, blend, rgb, th};
 use crate::lcd::{Framebuffer, H, W};
 use crate::radio::spectrum::BANDS;
 use crate::radio::state::{Command, NetMode, PlayState, Shared};
+use crate::radio::ui_c::Deck;
+
+/// Liste penceresi vurgusu: deck ekranının kehribarı
+const AMBER: u16 = rgb(0xffb02e);
 
 // ------------------------------------------------------------------ yerleşim
 
@@ -99,6 +103,8 @@ pub struct Ui {
     down: Option<(u16, u16, Instant)>,
     last_pt: (u16, u16),
     dragging_volume: bool,
+    /// Ana ekran (B tasarımı: deck + şarkı yazısı)
+    deck: Deck,
     list_page: Option<usize>,
 }
 
@@ -136,8 +142,9 @@ impl Ui {
             last_pt: (0, 0),
             dragging_volume: false,
             list_page: None,
+            deck: Deck::new(),
         };
-        ui.set_accent(th::CY);
+        ui.set_accent(AMBER);
         ui
     }
 
@@ -173,24 +180,22 @@ impl Ui {
             self.shared.waterfall.lock().unwrap().clear();
             return;
         }
+        let _ = art;
         let full = key != self.key;
         if full {
-            let accent = art.as_ref().map_or(th::CY, |a| a.accent);
-            if accent != self.accent {
-                self.set_accent(accent);
-            }
             self.key = key;
-            self.draw_static(art.as_ref());
+            self.deck.draw_static(&mut self.back, &self.shared, local_hm());
         }
-        self.draw_spectrum();
-        self.draw_vu();
+        let mut rects = Vec::new();
+        self.deck.draw_dynamic(&mut self.back, &self.shared, &mut rects);
         // Ses tarafı şelale satırları üretiyor; ekranda yok, birikmesin
         self.shared.waterfall.lock().unwrap().clear();
         if full {
             fb.buf.copy_from_slice(self.back.buf);
         } else {
-            gfx::copy_rect(fb, &self.back, SP_X, SP_Y, SP_W, SP_H);
-            gfx::copy_rect(fb, &self.back, VU_X, VU_Y, VU_W, VU_H);
+            for (x, y, w, h) in rects {
+                gfx::copy_rect(fb, &self.back, x, y, w, h);
+            }
         }
     }
 
@@ -460,10 +465,7 @@ impl Ui {
             (Some(p), None) => {
                 self.down = Some((p.0, p.1, Instant::now()));
                 self.last_pt = p;
-                self.dragging_volume = self.list_page.is_none()
-                    && (p.1 as i32) >= BT_Y - 10
-                    && (p.0 as i32) >= VOL_X0 - 20
-                    && (p.0 as i32) <= VOL_X1 + 20;
+                self.dragging_volume = self.list_page.is_none() && Deck::on_volume(p.0 as i32, p.1 as i32);
                 self.volume_at(p.0)
             }
             (Some(p), Some(_)) => {
@@ -481,11 +483,23 @@ impl Ui {
                     return None;
                 }
                 let dx = x1 as i32 - x0 as i32;
+                if self.list_page.is_some() {
+                    return self.tap(x0 as i32, y0 as i32);
+                }
                 // Yatay kaydırma: istasyon değiştir
-                if self.list_page.is_none() && (y0 as i32) < BT_Y - 10 && dx.abs() > 120 {
+                if (y0 as i32) < crate::radio::ui_c::VOL_Y - 30 && dx.abs() > 120 {
                     return Some(if dx < 0 { Command::Next } else { Command::Prev });
                 }
-                self.tap(x0 as i32, y0 as i32)
+                match Deck::tap(x0 as i32, y0 as i32) {
+                    Some(Some(cmd)) => Some(cmd),
+                    Some(None) => {
+                        // ☰: istasyon listesi
+                        let cur = self.shared.now.lock().unwrap().index.unwrap_or(0);
+                        self.list_page = Some(cur / PER_PAGE);
+                        None
+                    }
+                    None => None,
+                }
             }
             (None, None) => None,
         }
@@ -495,7 +509,7 @@ impl Ui {
         if !self.dragging_volume {
             return None;
         }
-        let v = ((x as i32 - VOL_X0) * 100 / (VOL_X1 - VOL_X0)).clamp(0, 100) as u8;
+        let v = Deck::volume_at(x as i32);
         (v != self.shared.volume()).then_some(Command::SetVolume(v))
     }
 
