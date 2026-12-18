@@ -28,11 +28,15 @@ const WF_H: i32 = 480 - WF_Y;
 /// CW modunda şelalenin altındaki çözülen metin paneli
 const CWP_H: i32 = 58;
 const LO_HALF: usize = 12;
+/// CW paneli için ekran dışı tampon (bir kez ayrılır)
+static CW_LAYER: std::sync::Mutex<Option<Framebuffer>> = std::sync::Mutex::new(None);
 
 const MODES: [(&str, u8); 5] = [("LSB", 1), ("USB", 2), ("CW", 3), ("AM", 5), ("DIGI", 6)];
 const BAND_BTN: Rect = Rect::new(406, CHIPS_Y, 92, CHIP_H);
-const ZOOM_BTN: Rect = Rect::new(506, CHIPS_Y, 118, CHIP_H);
-const DISP_BTN: Rect = Rect::new(632, CHIPS_Y, 152, CHIP_H);
+const ZOOM_BTN: Rect = Rect::new(506, CHIPS_Y, 104, CHIP_H);
+const DISP_BTN: Rect = Rect::new(618, CHIPS_Y, 92, CHIP_H);
+/// QMX sesini hoparlörden dinleme
+const AUDIO_BTN: Rect = Rect::new(718, CHIPS_Y, 66, CHIP_H);
 const ZOOMS: [u32; 5] = [1, 2, 4, 8, 16];
 
 fn mode_rect(i: usize) -> Rect {
@@ -398,6 +402,7 @@ impl Pan {
         let z = format!("ZOOM ×{}", self.view.zoom);
         Self::chip(fb, ZOOM_BTN, &z, self.view.zoom > 1, self.pressed == Some(ZOOM_BTN));
         Self::chip(fb, DISP_BTN, "DISPLAY", self.popup == Popup::Display, self.pressed == Some(DISP_BTN));
+        Self::chip(fb, AUDIO_BTN, "AUDIO", crate::monitor::ON.load(Relaxed), self.pressed == Some(AUDIO_BTN));
     }
 
     /// Spektrum ve şelalenin yerine gösterilecek uyarı (varsa)
@@ -488,16 +493,18 @@ impl Pan {
         }
         self.cw_text_len = len;
         self.cw_stat = st;
-        let y = 480 - CWP_H;
-        gfx::fill(fb, 0, y, W as i32, CWP_H, c::CARD);
-        gfx::fill(fb, 0, y, W as i32, 1, c::LINE);
+        // Panel ekran dışında hazırlanıp tek seferde kopyalanır (silip yazmak titretir)
+        let mut guard = CW_LAYER.lock().unwrap();
+        let ly = guard.get_or_insert_with(|| Framebuffer::layer(CWP_H as usize, c::CARD));
+        ly.buf.fill(c::CARD);
+        gfx::fill(ly, 0, 0, W as i32, 1, c::LINE);
         let info = if st.wpm > 0 {
             format!("CW · {} WPM · {} Hz · SNR {} dB", st.wpm, st.tone_hz, st.snr_db)
         } else {
             "CW decoder · listening".to_string()
         };
-        gfx::text(fb, &F_R14, 16, y + 18, &info, c::MU);
-        gfx::rrect(fb, 772, y + 8, 12, 12, 6, if st.key { c::GREEN } else { c::CARD2 });
+        gfx::text(ly, &F_R14, 16, 18, &info, c::MU);
+        gfx::rrect(ly, 772, 8, 12, 12, 6, if st.key { c::GREEN } else { c::CARD2 });
         // Sığan son kısım (eskisi soldan kayar)
         let t = crate::cwdec::TEXT.lock().unwrap().clone();
         let mut s: &str = &t;
@@ -508,7 +515,9 @@ impl Pan {
             }
             s = &s[k..];
         }
-        gfx::text(fb, &F_B22, 16, y + 48, s, c::TX);
+        gfx::text(ly, &F_B22, 16, 48, s, c::TX);
+        let y = (480 - CWP_H) as usize;
+        fb.buf[y * W..(y + CWP_H as usize) * W].copy_from_slice(&ly.buf[..CWP_H as usize * W]);
     }
 
     // ------------------------------------------------------------ etiketler
@@ -764,6 +773,10 @@ impl App for Pan {
     fn enter(&mut self, fb: &mut Framebuffer, cx: &Ctx) {
         self.store = Some(cx.storage.clone());
         self.disp = Disp::load(&cx.storage);
+        if cx.storage.get_u32("pan_mon") == Some(1) {
+            crate::monitor::ON.store(true, Relaxed);
+            crate::monitor::start();
+        }
         self.pal = palette(self.disp.palette);
         let (_, mode, _, _) = Self::state();
         self.view.if_hz = if_hz(&mode);
@@ -875,7 +888,7 @@ impl App for Pan {
             Popup::None => {}
         }
         let chip = |x: i32, y: i32| (0..MODES.len()).find(|&i| mode_rect(i).hit(x, y));
-        let buttons = [BAND_BTN, ZOOM_BTN, DISP_BTN];
+        let buttons = [BAND_BTN, ZOOM_BTN, DISP_BTN, AUDIO_BTN];
         match t {
             Touch::Down(x, y) => {
                 if let Some(i) = chip(x, y) {
@@ -902,6 +915,15 @@ impl App for Pan {
                         } else if r == ZOOM_BTN {
                             let i = ZOOMS.iter().position(|&z| z == self.view.zoom).unwrap_or(0);
                             self.set_zoom(fb, ZOOMS[(i + 1) % ZOOMS.len()]);
+                        } else if r == AUDIO_BTN {
+                            let on = !crate::monitor::ON.load(Relaxed);
+                            crate::monitor::ON.store(on, Relaxed);
+                            if on {
+                                crate::monitor::start();
+                            }
+                            if let Some(st) = self.store.as_ref() {
+                                st.set_u32("pan_mon", on as u32);
+                            }
                         } else if r == DISP_BTN {
                             self.popup = Popup::Display;
                             self.draw_display(fb);

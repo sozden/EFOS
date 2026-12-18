@@ -96,7 +96,7 @@ pub fn run(shared: Arc<Shared>, pipe: Arc<Pipe>, storage: Arc<Storage>, speaker:
             // Radyo 3 s boşta ve CW çalmıyorsa ses kartı akışını kapat
             // (USB kanalı QMX'in sesine/FT8'e geri verilir)
             idle += 1;
-            if idle >= 6 && !crate::cw::busy() {
+            if idle >= 6 && !crate::cw::busy() && !crate::monitor::busy() {
                 if let Some(sp) = speaker.lock().unwrap().as_mut() {
                     if sp.stream.is_some() {
                         info!("Ses kartı akışı boşta, durduruldu");

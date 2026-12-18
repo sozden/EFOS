@@ -29,30 +29,6 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.8.2
-  espressif/usb_host_cdc_acm:
-    component_hash: adb13068187e723df8dbc2e42fcb15a765d4599a401e2e0385eff361d3fc5239
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=5.0'
-    - name: espressif/usb
-      registry_url: https://components.espressif.com
-      require: public
-      rules:
-      - if: idf_version >=6.0
-      - if: target not in ["linux"]
-      version: ^1.0.0
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    targets:
-    - esp32s2
-    - esp32s3
-    - esp32p4
-    - esp32h4
-    - esp32s31
-    - linux
-    version: 2.5.0
   espressif/usb_host_uac:
     component_hash: ee6aded5deb8f74427331b7d78560c0f995715ced33d6e411b9b1af7662f05b3
     dependencies:
@@ -88,8 +64,8 @@ dependencies:
 direct_dependencies:
 - espressif/esp_audio_codec
 - espressif/mdns
-- espressif/usb_host_cdc_acm
 - espressif/usb_host_uac
-manifest_hash: 85bd7eb08edde63cb209bf0adff6ce0cf0aaf971b06530800edd8eb5e65cefe0
+- idf
+manifest_hash: 152bd7be3a6cbe18b17c70f846b541844898957d5d262b94b725b7516d99ccb4
 target: esp32s3
 version: 2.0.0

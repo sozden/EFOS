@@ -16,6 +16,7 @@ mod dsp;
 mod cwdec;
 mod iq;
 mod morse;
+mod monitor;
 mod ft8;
 mod qmx;
 mod dx;

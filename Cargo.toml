@@ -38,7 +38,8 @@ remote_component = { name = "espressif/usb_host_uac", version = "^1" }
 
 # QMX'in CAT seri portu (USB CDC-ACM host)
 [[package.metadata.esp-idf-sys.extra_components]]
-remote_component = { name = "espressif/usb_host_cdc_acm", version = "^2" }
+# Espressif bileşeninin yerel kopyası: bildirim ucu kapalı (USB kanal sınırı)
+component_dirs = ["components/usb_host_cdc_acm"]
 
 # Radyo: Espressif ses çözücüleri (MP3, AAC, FLAC)
 [[package.metadata.esp-idf-sys.extra_components]]

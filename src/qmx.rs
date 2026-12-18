@@ -203,9 +203,15 @@ fn run_tx_test(c: &Cat, dial: u64, tone: u32, ms: u32) -> String {
 /// (S3'te 8 kanal) QMX ses girişi bu sürede kapatılır, sonra yeniden açılır.
 static SPK_WANT: AtomicBool = AtomicBool::new(false);
 static AUDIO_ON: AtomicBool = AtomicBool::new(false);
+/// true: hoparlör açılınca QMX sesi kapanmaz. CDC bildirim ucu kapatıldığından
+/// (components/usb_host_cdc_acm) hub + CAT + QMX ses + ses kartı 8 kanala sığıyor.
+pub static SHARE: AtomicBool = AtomicBool::new(true);
 
 /// Ses kartı akışı başlamadan önce çağrılır; QMX sesi kapanana dek (≤1.5 s) bekler.
 pub fn speaker_claim() {
+    if SHARE.load(Relaxed) {
+        return;
+    }
     SPK_WANT.store(true, Relaxed);
     let t = Instant::now();
     while AUDIO_ON.load(Relaxed) && t.elapsed() < Duration::from_millis(1500) {
@@ -710,6 +716,40 @@ mod audio {
         }
     }
 
+    /// Dinleme için ses üreteci (çıkış 12 kHz)
+    enum Mon {
+        Ssb(crate::iq::Demod),
+        Am(crate::iq::Decim, f32, f32),
+    }
+
+    impl Mon {
+        fn new(mode: &str) -> Self {
+            // Ayar frekansının LO'ya uzaklığı: 12 kHz, CW'de 12.7 kHz
+            let t = 0.05; // gürültü tabanı RMS hedefi
+            match mode {
+                "LSB" | "DIGI-R" => Mon::Ssb(crate::iq::Demod::new(12_000.0 - 1_500.0, 1_450.0, 4, -1_500.0, t)),
+                "CW" | "CW-R" => Mon::Ssb(crate::iq::Demod::new(12_700.0, 250.0, 4, 700.0, t)),
+                "AM" => Mon::Am(crate::iq::Decim::new(12_000.0, 4), 0.0, 1e-3),
+                _ => Mon::Ssb(crate::iq::Demod::new(12_000.0 + 1_500.0, 1_450.0, 4, 1_500.0, t)),
+            }
+        }
+
+        #[inline]
+        fn push(&mut self, i: f32, q: f32) -> Option<f32> {
+            match self {
+                Mon::Ssb(d) => d.push(i, q),
+                Mon::Am(d, dc, lvl) => {
+                    let (zi, zq) = d.push(i, q)?;
+                    let a = (zi * zi + zq * zq).sqrt();
+                    // Taşıyıcı (DC) atılır, seviye yavaşça 0.3'e getirilir
+                    *dc += (a - *dc) * 0.002;
+                    *lvl += (*dc - *lvl) * 0.0005;
+                    Some((a - *dc) / lvl.max(1e-9) * 0.3)
+                }
+            }
+        }
+    }
+
     fn reader(h: usize, ch: usize, sub: usize, stop: std::sync::Arc<AtomicBool>) {
         let frame = ch * sub;
         let mut buf = vec![0u8; frame * 480]; // 10 ms
@@ -722,6 +762,9 @@ mod audio {
         // CW çözücü: ayar frekansındaki sinyal → 700 Hz ton, 6 kHz
         let mut cw: Option<(crate::iq::Demod, crate::cwdec::Decoder)> = None;
         let mut cw_t = Instant::now();
+        // Dinleme (hoparlör): moda göre 12 kHz ses
+        let mut mon: Option<(String, Mon)> = None;
+        let mut mon_out: Vec<f32> = Vec::with_capacity(256);
         let mut out: Vec<f32> = Vec::with_capacity(256);
         let (mut peak, mut t_log) = (0f32, Instant::now());
         while !stop.load(Relaxed) {
@@ -763,6 +806,14 @@ mod audio {
             }
             zoom = want_z;
             if_hz = want_if;
+            if iq_mode && crate::monitor::wanted() {
+                let m = STATE.lock().unwrap().mode.clone();
+                if mon.as_ref().map(|(k, _)| k != &m).unwrap_or(true) {
+                    mon = Some((m.clone(), Mon::new(&m)));
+                }
+            } else if mon.is_some() {
+                mon = None;
+            }
             for f in buf[..got - got % frame].chunks_exact(frame) {
                 let v = sample(&f[..sub], sub);
                 peak = peak.max(v.abs());
@@ -778,6 +829,11 @@ mod audio {
                             None => a.push(v, q),
                         }
                     }
+                    if let Some((_, m)) = mon.as_mut() {
+                        if let Some(s) = m.push(v, q) {
+                            mon_out.push(s);
+                        }
+                    }
                     if let Some((dm, dc)) = cw.as_mut() {
                         if let Some(s) = dm.push(v, q) {
                             dc.push(s);
@@ -790,6 +846,10 @@ mod audio {
                 if let Some(a) = a {
                     out.push(a);
                 }
+            }
+            if !mon_out.is_empty() {
+                crate::monitor::push(&mon_out);
+                mon_out.clear();
             }
             // CW çözücü çıktısını ~10 kez/s paylaş
             if let Some((_, dc)) = cw.as_mut() {
