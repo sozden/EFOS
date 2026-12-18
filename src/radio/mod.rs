@@ -137,6 +137,7 @@ fn handle_usb(ev: usb::Ev, speaker: &SharedSpeaker) {
                     set_card(Some(s.name.clone()));
                     *speaker.lock().unwrap() = Some(s);
                 }
+                Err(e) if e.to_string() == "QMX" => info!("Adres {addr}: QMX'in ses arayüzü, ses kartı olarak kullanılmıyor"),
                 Err(e) => {
                     warn!("Ses kartı açılamadı: {e}");
                     set_card(Some("Sound card error".into()));

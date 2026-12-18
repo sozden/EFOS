@@ -136,7 +136,7 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
     let mut server = EspHttpServer::new(&Configuration {
         // Radyo logosu aracı TLS el sıkışması yapar: yığın geniş
         stack_size: 20 * 1024,
-        max_uri_handlers: 34,
+        max_uri_handlers: 40,
         ..Default::default()
     })?;
     let remote = Arc::new(Mutex::new(remote));
@@ -172,6 +172,24 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
             )
         })?;
     }
+
+    // QMX: durum (GET) ve salt okunur CAT sorgusu (POST ?c=SM;)
+    server.fn_handler("/api/qmx", Method::Get, |req| -> Result<()> {
+        let s = crate::qmx::state();
+        send_json(req, 200, &json!({
+            "connected": s.connected, "freq": s.freq, "mode": s.mode, "smeter": s.smeter,
+            "tx": s.tx, "power": s.power, "swr": s.swr,
+            "age_ms": s.last_rx.map(|t| t.elapsed().as_millis() as u64),
+        }))
+    })?;
+    server.fn_handler("/api/qmx", Method::Post, |req| -> Result<()> {
+        let uri = req.uri().to_string();
+        let c = query(&uri, "c").unwrap_or_default().replace("%3B", ";").replace("%3b", ";").replace("%20", " ").replace("%7C", "|");
+        match crate::qmx::probe(&c) {
+            Ok(r) => send_json(req, 200, &json!({"ok": true, "sent": c, "reply": r})),
+            Err(e) => bad(req, e),
+        }
+    })?;
 
     server.fn_handler("/api/wifi", Method::Get, move |req| -> Result<()> {
         let list = wifi::scanned().lock().unwrap().clone();

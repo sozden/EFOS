@@ -1,6 +1,6 @@
 [package]
 name = "efos"
-version = "0.8.1"
+version = "0.9.0"
 authors = ["Şadan Özden"]
 edition = "2021"
 license = "MIT"
@@ -35,6 +35,10 @@ embuild = "0.33"
 # Radyo: USB hub üzerindeki USB ses kartı (USB Audio Class host)
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/usb_host_uac", version = "^1" }
+
+# QMX'in CAT seri portu (USB CDC-ACM host)
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/usb_host_cdc_acm", version = "^2" }
 
 # Radyo: Espressif ses çözücüleri (MP3, AAC, FLAC)
 [[package.metadata.esp-idf-sys.extra_components]]

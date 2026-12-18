@@ -56,6 +56,13 @@ pub fn start() -> anyhow::Result<Receiver<Ev>> {
         ucfg.core_id = 0;
         ucfg.callback = Some(uac_driver_cb);
         esp!(x::uac_host_install(&ucfg))?;
+
+        // QMX'in CAT seri portu
+        let mut ccfg: x::cdc_acm_host_driver_config_t = core::mem::zeroed();
+        ccfg.driver_task_stack_size = 4096;
+        ccfg.driver_task_priority = 10;
+        ccfg.xCoreID = 0;
+        esp!(x::cdc_acm_host_install(&ccfg))?;
     }
     info!("USB host hazır (hub desteği açık), ses kartı bekleniyor");
     Ok(rx)
@@ -93,6 +100,9 @@ fn diag_client() {
                     let d = (*dd).__bindgen_anon_1;
                     let (vid, pid, cls) = (d.idVendor, d.idProduct, d.bDeviceClass);
                     info!("USB aygıt {a}: {vid:04x}:{pid:04x} sınıf {cls}");
+                    if crate::qmx::is_qmx(vid, pid) {
+                        crate::qmx::attached();
+                    }
                 }
                 let mut cd: *const x::usb_config_desc_t = core::ptr::null();
                 let mut speakers = Vec::new();
@@ -258,6 +268,11 @@ impl Speaker {
                 };
                 info!("Ses kartı alt {alt}: {f:?}");
                 formats.push(f);
+            }
+            // QMX'in ses arayüzü ses kartı değildir (radyo sesi oraya gitmesin)
+            if crate::qmx::is_qmx(di.VID, di.PID) {
+                x::uac_host_device_close(h);
+                anyhow::bail!("QMX");
             }
             info!("Ses kartı açıldı: {name} ({:04x}:{:04x})", di.VID, di.PID);
             Ok(Self { h: h as usize, name, formats, stream: None, card_volume: 80 })

@@ -12,6 +12,7 @@
 mod apps;
 mod board;
 mod cw;
+mod qmx;
 mod dx;
 mod fonts;
 mod logo;
@@ -91,6 +92,8 @@ fn main() -> anyhow::Result<()> {
     if let Err(e) = radio::start(nvs.clone()) {
         warn!("Radyo hizmeti başlatılamadı: {e:#}");
     }
+    // QMX (USB CAT): radyo USB host sürücülerini kurduktan sonra
+    qmx::start();
 
     // Ana ekran katmanı (Wi-Fi bağlanırken hazırlansın diye önce)
     let mut shell = shell::Shell::new();
