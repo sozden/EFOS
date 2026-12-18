@@ -282,7 +282,7 @@ fn bmp_info(p: &str) -> anyhow::Result<(u64, usize, i32, usize)> {
 
 /// BMP'yi alana sığacak biçimde (gerekirse küçülterek) ortalayıp çizer.
 /// Satır satır okunur: tüm resim belleğe alınmaz.
-fn draw_bmp(fb: &mut Framebuffer, p: &str, area: Rect) -> anyhow::Result<()> {
+pub(crate) fn draw_bmp(fb: &mut Framebuffer, p: &str, area: Rect) -> anyhow::Result<()> {
     use std::io::{Read, Seek, SeekFrom};
     let (off, w, h, bpp) = bmp_info(p)?;
     let ha = h.unsigned_abs() as usize;
