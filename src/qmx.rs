@@ -80,6 +80,94 @@ static AUDIO_GONE: AtomicBool = AtomicBool::new(false);
 /// QMX I/Q modunda mı (Q91): ses yerine I/Q gelir, FT8 için çözülmesi gerekir
 static IQ_MODE: AtomicBool = AtomicBool::new(false);
 
+/// TX ölçüm isteği: (ayar Hz, ton Hz, süre ms) ve sonucu
+static TXTEST: Mutex<Option<(u64, u32, u32)>> = Mutex::new(None);
+static TXRES: Mutex<Option<String>> = Mutex::new(None);
+
+/// Kısa TX ile güç/SWR ölçer (yalnız 20 m, ≤4 s). Sonucu bekler (≤15 s).
+pub fn tx_test(dial: u64, tone: u32, ms: u32) -> Result<String, &'static str> {
+    if !(14_000_000..=14_347_000).contains(&dial) || !(300..=2_900).contains(&tone) || ms > 4_000 {
+        return Err("sınır dışı (yalnız 20 m, ton 300-2900 Hz, ≤4000 ms)");
+    }
+    if !STATE.lock().unwrap().connected {
+        return Err("QMX bağlı değil");
+    }
+    *TXRES.lock().unwrap() = None;
+    *TXTEST.lock().unwrap() = Some((dial, tone, ms));
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(100));
+        if let Some(r) = TXRES.lock().unwrap().take() {
+            return Ok(r);
+        }
+    }
+    Err("zaman aşımı")
+}
+
+/// Komut gönderir, bekler, gelen yanıtları döndürür
+fn ask(c: &Cat, cmd: &str, wait_ms: u64) -> Vec<String> {
+    let _ = take_replies();
+    c.send(cmd);
+    std::thread::sleep(Duration::from_millis(wait_ms));
+    take_replies()
+}
+
+fn val<'a>(rs: &'a [String], k: &str) -> Option<&'a str> {
+    rs.iter().rev().find(|r| r.starts_with(k)).map(|r| &r[k.len()..])
+}
+
+fn run_tx_test(c: &Cat, dial: u64, tone: u32, ms: u32) -> String {
+    let before = ask(c, "FA;QB;QC;TQ;", 300);
+    let prev_fa = val(&before, "FA").and_then(|v| v.parse::<u64>().ok());
+    let qb = val(&before, "QB").unwrap_or("0").to_string();
+    let qc = val(&before, "QC").unwrap_or("").to_string();
+    if val(&before, "TQ") != Some("0") {
+        return format!("İPTAL: QMX alışta görünmüyor ({before:?})");
+    }
+    // QMX kendi güvenliği: CAT sessiz kalırsa 5 s'de alışa döner
+    ask(c, "QB1;QC5;", 150);
+    let set = ask(c, &format!("FA{dial:011};FA;"), 400);
+    if val(&set, "FA").and_then(|v| v.parse::<u64>().ok()) != Some(dial) {
+        ask(c, &format!("QB{qb};"), 100);
+        return format!("İPTAL: frekans ayarlanamadı ({set:?})");
+    }
+    info!("TX TESTİ: {dial} Hz + {tone} Hz ton, {ms} ms");
+    let mut pw: Vec<u32> = Vec::new();
+    let mut sw: Vec<u32> = Vec::new();
+    ask(c, "TX;", 60);
+    ask(c, &format!("TA{tone}.00;"), 250);
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(ms as u64) {
+        let r = ask(c, "PC;SW;", 250);
+        if let Some(p) = val(&r, "PC").and_then(|v| v.parse().ok()) {
+            pw.push(p);
+        }
+        if let Some(s) = val(&r, "SW").and_then(|v| v.parse().ok()) {
+            sw.push(s);
+        }
+    }
+    ask(c, "TA0;", 20);
+    let after = ask(c, "RX;TQ;", 200);
+    let rx_ok = val(&after, "TQ") == Some("0");
+    if !rx_ok {
+        ask(c, "RX;", 200);
+    }
+    if let Some(f) = prev_fa {
+        ask(c, &format!("FA{f:011};"), 150);
+    }
+    ask(c, &format!("QB{qb};{}", if qc.is_empty() { String::new() } else { format!("QC{qc};") }), 150);
+    let pmax = pw.iter().copied().max();
+    let smin = sw.iter().copied().filter(|&s| s > 0).min();
+    let r = format!(
+        "güç örnekleri {pw:?} (0.1 W), SWR örnekleri {sw:?} (0.01); en yüksek güç {} W, SWR {}; alışa dönüş {}",
+        pmax.map(|p| format!("{:.1}", p as f32 / 10.0)).unwrap_or("-".into()),
+        smin.map(|s| format!("{:.2}", s as f32 / 100.0)).unwrap_or("-".into()),
+        if rx_ok { "tamam" } else { "RX yeniden gönderildi" }
+    );
+    info!("TX TESTİ sonucu: {r}");
+    r
+}
+
 /// Hoparlör (ses kartı) çalmak istiyor: USB host kanalları yetmediği için
 /// (S3'te 8 kanal) QMX ses girişi bu sürede kapatılır, sonra yeniden açılır.
 static SPK_WANT: AtomicBool = AtomicBool::new(false);
@@ -320,6 +408,11 @@ fn run() {
             continue;
         }
         let c = cat.as_ref().unwrap();
+        if let Some((d, t, ms)) = TXTEST.lock().unwrap().take() {
+            let r = run_tx_test(c, d, t, ms);
+            *TXRES.lock().unwrap() = Some(r);
+            GEN.fetch_add(1, Relaxed);
+        }
         if let Some(p) = PROBE.lock().unwrap().take() {
             info!("QMX sorgu: {p}");
             c.send(&p);

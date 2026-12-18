@@ -191,6 +191,19 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
         }
     })?;
 
+    // Kısa TX ile güç/SWR ölçümü (yalnız 20 m, ≤4 s; kullanıcı onayıyla)
+    server.fn_handler("/api/qmxtx", Method::Post, |req| -> Result<()> {
+        let uri = req.uri().to_string();
+        let n = |k: &str| query(&uri, k).and_then(|v| v.parse::<u64>().ok());
+        let (Some(f), Some(t), Some(ms)) = (n("f"), n("t"), n("ms")) else {
+            return bad(req, "f, t, ms gerekli");
+        };
+        match crate::qmx::tx_test(f, t as u32, ms as u32) {
+            Ok(r) => send_json(req, 200, &json!({"ok": true, "result": r})),
+            Err(e) => bad(req, e),
+        }
+    })?;
+
     // FT8: son çözümler (GET), gömülü kayıtla öz test (POST)
     server.fn_handler("/api/ft8", Method::Get, |req| -> Result<()> {
         let st = crate::ft8::STATUS.lock().unwrap().clone();
