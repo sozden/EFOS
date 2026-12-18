@@ -176,7 +176,7 @@ fn collect(rx: Receiver<(Vec<f32>, f64)>, jobs: SyncSender<Job>, back: Receiver<
     let mut last_rx = std::time::Instant::now();
 
     // Boş tampon: önce geri dönenler, sonra sınır içindeyse yeni ayırma
-    let mut take = |spare: &mut Vec<Vec<i16>>, alive: &mut usize| -> Option<Vec<i16>> {
+    let take = |spare: &mut Vec<Vec<i16>>, alive: &mut usize| -> Option<Vec<i16>> {
         while let Ok(mut b) = back.try_recv() {
             b.clear();
             spare.push(b);

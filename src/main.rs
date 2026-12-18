@@ -24,6 +24,7 @@ mod dx;
 mod fonts;
 mod logo;
 mod gfx;
+mod homecache;
 mod icons;
 mod lcd;
 mod radio;

@@ -58,7 +58,9 @@ pub fn pages() -> usize {
 }
 
 pub struct Shell {
-    base: Framebuffer,
+    /// Ana ekran katmanı: yalnız ana ekrandayken var; uygulama açılınca tampon
+    /// havuza döner ve uygulama onu kullanır (ana ekran görüntüsü flash önbelleğinde)
+    base: Option<Strip>,
     page: usize,
     strip_top: Strip,
     slots: Vec<Slot>,
@@ -78,10 +80,10 @@ pub struct Shell {
 
 impl Shell {
     pub fn new() -> Self {
-        let mut base = Framebuffer::layer(H, 0);
-        let slots = build_home(&mut base, 0);
+        let mut base = Strip::new(0, H);
+        let slots = render_page(&mut base.layer, 0);
         Self {
-            base,
+            base: Some(base),
             page: 0,
             strip_top: Strip::new(0, 160),
             slots,
@@ -98,14 +100,23 @@ impl Shell {
         }
     }
 
+    fn base(&self) -> &Framebuffer {
+        &self.base.as_ref().expect("ana ekran katmanı yok").layer
+    }
+
     pub fn current_id(&self) -> Option<&'static str> {
         self.cur.as_ref().map(|(i, _)| APPS[*i].id)
     }
 
     /// Ana ekranı baştan gösterir
     pub fn go_home(&mut self, fb: &mut Framebuffer) {
-        self.cur = None; // uygulama düşer, belleği geri gelir
-        fb.buf.copy_from_slice(&self.base.buf);
+        self.cur = None; // uygulama düşer, belleği (tam ekran tampon) havuza döner
+        if self.base.is_none() {
+            let mut b = Strip::new(0, H);
+            self.slots = render_page(&mut b.layer, self.page);
+            self.base = Some(b);
+        }
+        fb.buf.copy_from_slice(&self.base().buf);
         self.sig_clock.clear();
         self.sig_info.clear();
         self.sig_bar.clear();
@@ -116,6 +127,7 @@ impl Shell {
         let info = &APPS[idx];
         log::info!("Uygulama açılıyor: {}", info.name);
         self.cur = None;
+        self.base = None; // tam ekran tampon uygulamaya kalsın
         let mut app = (info.make)(info);
         self.sig_header.clear();
         if !info.full {
@@ -225,13 +237,10 @@ impl Shell {
             return;
         }
         self.page = p;
-        paint_bg(&mut self.base, GRID_Y - 10, DOTS_Y + 6);
-        let dock: Vec<Slot> = self.slots.drain(..).filter(|s| s.r.y >= DOCK_R.y - 10).collect();
-        let mut slots = draw_grid(&mut self.base, p);
-        slots.extend(dock);
-        self.slots = slots;
+        let Some(b) = self.base.as_mut() else { return };
+        self.slots = render_page(&mut b.layer, p);
         let (y0, y1) = ((GRID_Y - 10) as usize, (DOTS_Y + 6) as usize);
-        fb.buf[y0 * W..y1 * W].copy_from_slice(&self.base.buf[y0 * W..y1 * W]);
+        fb.buf[y0 * W..y1 * W].copy_from_slice(&self.base().buf[y0 * W..y1 * W]);
     }
 
     fn home_touch(&mut self, t: Touch, fb: &mut Framebuffer, cx: &Ctx) {
@@ -273,7 +282,7 @@ impl Shell {
     fn release(&mut self, fb: &mut Framebuffer) {
         if let Some(i) = self.pressed.take() {
             let r = self.slots[i].r;
-            gfx::copy_rect(fb, &self.base, r.x, r.y, r.w, r.h);
+            gfx::copy_rect(fb, self.base(), r.x, r.y, r.w, r.h);
         }
     }
 
@@ -308,7 +317,7 @@ impl Shell {
         let sig = format!("{clock}|{date}");
         if sig != self.sig_clock {
             self.sig_clock = sig;
-            let base = &self.base;
+            let base = &self.base.as_ref().expect("ana ekran katmanı yok").layer;
             self.strip_top.draw(fb, |s| {
                 gfx::copy_rect(s, base, CLOCK_R.x, CLOCK_R.y, CLOCK_R.w, CLOCK_R.h);
                 let bl = 52 + F_N64.top as i32;
@@ -335,7 +344,7 @@ impl Shell {
         let sig = format!("{l1}|{l2}|{l3}");
         if sig != self.sig_info {
             self.sig_info = sig;
-            let base = &self.base;
+            let base = &self.base.as_ref().expect("ana ekran katmanı yok").layer;
             self.strip_top.draw(fb, |s| {
                 gfx::copy_rect(s, base, INFO_R.x, INFO_R.y, INFO_R.w, INFO_R.h);
                 gfx::text_r(s, &F_B18, 760, 76, &l1, HOME_FG);
@@ -364,7 +373,7 @@ impl Shell {
         let sig = format!("{sd_txt}|{wifi_txt}|{}|{usb_txt}", net.mode == NetMode::Station);
         if sig != self.sig_bar {
             self.sig_bar = sig;
-            let base = &self.base;
+            let base = &self.base.as_ref().expect("ana ekran katmanı yok").layer;
             let online = net.mode == NetMode::Station;
             let sd_ok = sd::mounted();
             self.strip_top.draw(fb, |s| {
@@ -460,6 +469,38 @@ fn draw_grid(fb: &mut Framebuffer, page: usize) -> Vec<Slot> {
             let col = if p as usize == page { rgb(0xe8eef8) } else { rgb(0x56637c) };
             gfx::disc(fb, x as f32, DOTS_Y as f32, 3.5, col);
         }
+    }
+    slots
+}
+
+/// Sayfayı katmana koyar: flash önbelleğinden (hızlı) ya da çizip önbelleğe yazarak
+fn render_page(fb: &mut Framebuffer, page: usize) -> Vec<Slot> {
+    if crate::homecache::load(page, fb.buf) {
+        // Karoların yerleri çizmeden hesaplanır (geçici küçük katmana çizilmez)
+        return slots_for(page);
+    }
+    let slots = build_home(fb, page);
+    crate::homecache::store(page, fb.buf);
+    slots
+}
+
+/// Bir sayfanın dokunma bölgeleri (draw_grid ve build_home ile aynı yerleşim)
+fn slots_for(page: usize) -> Vec<Slot> {
+    let mut slots = Vec::new();
+    for i in (page * PER_PAGE..APPS.len()).take(PER_PAGE) {
+        let k = (i - page * PER_PAGE) as i32;
+        let (col, row) = (k % 6, k / 6);
+        let x = GRID_X + col * COL_W + (COL_W - TILE) / 2;
+        let y = GRID_Y + row * ROW_H;
+        slots.push(Slot { r: Rect::new(x - 20, y - 4, TILE + 40, TILE + 32), app: i, radius: 18 });
+    }
+    let d = DOCK_R;
+    let gap = (d.w - DOCK_TILE * DOCK.len() as i32) as f32 / DOCK.len() as f32;
+    for (k, id) in DOCK.iter().enumerate() {
+        let Some(i) = apps::find(id) else { continue };
+        let x = d.x + (gap / 2.0 + k as f32 * (DOCK_TILE as f32 + gap)) as i32;
+        let y = d.y + (d.h - DOCK_TILE) / 2;
+        slots.push(Slot { r: Rect::new(x - 6, y - 6, DOCK_TILE + 12, DOCK_TILE + 12), app: i, radius: 15 });
     }
     slots
 }
