@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.2 (unreleased)
+
+- Radio: a new installation now starts with the 25 preset stations; before, only 4 were built in.
+
 ## 0.13.1
 
 - Wi-Fi updates no longer restart the board halfway: the display interrupt read the

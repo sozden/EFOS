@@ -123,18 +123,11 @@ impl Storage {
 
 }
 
-/// İlk açılışta gelen birkaç örnek istasyon (web arayüzünden değiştirilebilir).
+/// Kayıtlı liste yokken gelen hazır istasyonlar (web arayüzünden değiştirilebilir).
 fn default_stations() -> Vec<Station> {
-    [
-        ("Radio Paradise", "http://stream.radioparadise.com/mp3-128"),
-        ("SomaFM Groove Salad", "http://ice1.somafm.com/groovesalad-128-mp3"),
-        ("FIP", "http://icecast.radiofrance.fr/fip-midfi.mp3"),
-        ("SomaFM Secret Agent", "http://ice1.somafm.com/secretagent-128-mp3"),
-    ]
-    .into_iter()
-    .map(|(n, u)| Station {
-        name: n.into(),
-        url: u.into(),
+    const LIST: &str = include_str!("../../assets/stations.json");
+    serde_json::from_str(LIST).unwrap_or_else(|e| {
+        warn!("Hazır istasyon listesi okunamadı: {e}");
+        Vec::new()
     })
-    .collect()
 }
