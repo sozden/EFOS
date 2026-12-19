@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.3 (unreleased)
+## 0.13.3
 
 - Wi-Fi setup: if the board cannot join your network, the Settings screen and the web page now show why.
 - Wi-Fi setup: the page had two "Save and restart" buttons, and the second one discarded the typed Wi-Fi password. The fixed address now has its own section, hidden during setup.

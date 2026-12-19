@@ -1,6 +1,6 @@
 {
     "name":  "EFOS",
-    "version":  "0.13.2",
+    "version":  "0.13.3",
     "new_install_prompt_erase":  true,
     "builds":  [
                    {
@@ -19,7 +19,7 @@
                                          "offset":  102400
                                      },
                                      {
-                                         "path":  "firmware/efos-0.13.2-app.bin",
+                                         "path":  "firmware/efos-0.13.3-app.bin",
                                          "offset":  131072
                                      }
                                  ]

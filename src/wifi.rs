@@ -175,7 +175,10 @@ pub fn start(
             }
             // Ayrılmadan önce nedeni al (kapatma da kopma olayı üretir)
             let r = REASON.load(Ordering::Relaxed);
-            shared.net.lock().unwrap().fail = Some((ssid.clone(), format!("{} ({r}, {seen})", reason_text(r))));
+            // Belirsiz bir sonraki neden, açıklayıcı olan öncekini silmesin
+            if attempt == 1 || !matches!(reason_text(r), "Could not connect" | "No address from router") {
+                shared.net.lock().unwrap().fail = Some((ssid.clone(), format!("{} ({r}, {seen})", reason_text(r))));
+            }
             std::thread::sleep(Duration::from_secs(2));
         }
         warn!("Kayıtlı ağa bağlanılamadı, kurulum moduna geçiliyor");
