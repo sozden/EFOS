@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.1
 
 - Wi-Fi updates no longer restart the board halfway: the display interrupt read the
   PSRAM frame buffer while the flash cache was briefly off (`LCD_RGB_ISR_IRAM_SAFE` off).
