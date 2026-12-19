@@ -50,6 +50,12 @@ yükleyebilir ve yazılım kurabilir. Kartı internete açmayın.
 
 ## Kurulum
 
+### Tarayıcıdan (en kolayı)
+
+Bilgisayarda Chrome, Edge ya da Opera ile **https://sozden.github.io/EFOS/** adresini açın,
+kartın **UART** yazan USB-C girişini bağlayıp **Install EFOS** düğmesine basın. Bağlanmazsa
+BOOT basılıyken RESET'e basın, BOOT'u bırakıp yeniden deneyin.
+
 ### Hazır yazılım
 
 [Releases](../../releases) sayfasından `efos-<sürüm>.bin` dosyasını indirip 0 adresine

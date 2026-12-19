@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EFOS · Web installer</title>
+<meta name="description" content="Install EFOS on a Waveshare ESP32-S3-Touch-LCD-4.3 from the browser.">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<style>
+  :root { --bg:#0b0f17; --card:#151c28; --line:#263247; --tx:#e8eef8; --mu:#8494b2; --blue:#4d9bff; --amber:#f0b450; --bad:#ff7b7b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--tx); font:16px/1.6 "Source Sans 3","Segoe UI",system-ui,sans-serif; }
+  main { max-width:820px; margin:0 auto; padding:32px 20px 60px; }
+  h1 { margin:0; font-size:34px; }
+  .lead { color:var(--mu); margin:6px 0 20px; }
+  .shot { display:block; width:100%; height:auto; border-radius:12px; border:1px solid var(--line); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px 22px; margin:16px 0; }
+  h2 { margin:0 0 10px; font-size:19px; }
+  .install { display:flex; flex-wrap:wrap; align-items:center; gap:16px; margin-bottom:10px; }
+  button[slot=activate] { font:inherit; font-weight:700; font-size:17px; padding:12px 26px; border:0; border-radius:10px; background:#2563c9; color:#fff; cursor:pointer; }
+  button[slot=activate]:hover { background:#2f72e0; }
+  button[slot=activate]:focus-visible { outline:3px solid var(--amber); outline-offset:2px; }
+  .ver { color:var(--mu); }
+  .warn { color:var(--bad); }
+  .note { color:var(--amber); }
+  ol { padding-left:22px; margin:6px 0; } li { margin:4px 0; }
+  code { background:#0e141f; border:1px solid var(--line); border-radius:4px; padding:1px 5px; font-size:14px; overflow-wrap:anywhere; }
+  a { color:var(--blue); }
+  .tr { border-top:1px solid var(--line); margin-top:14px; padding-top:10px; color:#c3cde0; }
+  footer { color:var(--mu); font-size:14px; margin-top:28px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>EFOS</h1>
+  <p class="lead">A touch-screen radio shack system for the <b>Waveshare ESP32-S3-Touch-LCD-4.3</b> and the QRP Labs QMX / QMX+.<br>
+    <span lang="tr">Waveshare ESP32-S3-Touch-LCD-4.3 ve QRP Labs QMX / QMX+ için dokunmatik telsiz odası sistemi.</span></p>
+  <img class="shot" src="screenshots/home-1.png" width="800" height="480" alt="EFOS home screen">
+
+  <section>
+    <h2>1. Install</h2>
+    <div class="install">
+      <esp-web-install-button manifest="manifest.json">
+        <button slot="activate">Install EFOS</button>
+        <span slot="unsupported" class="warn">This browser cannot install firmware. Use Chrome, Edge or Opera on a computer.<br>
+          <span lang="tr">Bu tarayıcı yükleme yapamıyor. Bilgisayarda Chrome, Edge ya da Opera kullanın.</span></span>
+        <span slot="not-allowed" class="warn">Open this page over HTTPS. / <span lang="tr">Sayfayı HTTPS ile açın.</span></span>
+      </esp-web-install-button>
+      <span class="ver" id="ver"></span>
+    </div>
+    <ol>
+      <li>Connect the board's <b>UART</b> USB-C port to the computer with a data cable.</li>
+      <li>Press <b>Install EFOS</b> and pick the serial port (CH343 / USB-Enhanced-SERIAL).</li>
+      <li>First install: choose to <b>erase</b> the board. Updating EFOS: do not erase, so your settings stay.</li>
+    </ol>
+    <p>If it does not connect, hold <b>BOOT</b>, press <b>RESET</b>, release BOOT and try again.
+      If the screen stays dark afterwards, press <b>RESET</b> once.</p>
+    <p class="note">Only for this board. Other ESP32-S3 displays use different pins and will not work.</p>
+    <div class="tr" lang="tr">
+      <ol>
+        <li>Kartın <b>UART</b> yazan USB-C girişini veri kablosuyla bilgisayara bağlayın.</li>
+        <li><b>Install EFOS</b> düğmesine basıp seri portu seçin (CH343 / USB-Enhanced-SERIAL).</li>
+        <li>İlk kurulumda kartı silmeyi (<b>erase</b>) seçin. EFOS'u güncelliyorsanız silmeyin, ayarlarınız kalır.</li>
+      </ol>
+      <p>Bağlanmazsa <b>BOOT</b> basılıyken <b>RESET</b>'e basın, BOOT'u bırakıp yeniden deneyin.
+        Yükleme bittiğinde ekran karanlık kalırsa bir kez <b>RESET</b>'e basın.</p>
+      <p class="note">Yalnız bu kart içindir. Diğer ESP32-S3 ekranlarının bağlantıları farklıdır, çalışmaz.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. Connect to Wi-Fi</h2>
+    <ol>
+      <li>The board opens its own network, <b>EFOS-Setup</b>. Join it and open the address shown on the screen.</li>
+      <li>Choose your network and enter its password. The board restarts and joins it.</li>
+      <li>Open <code>http://efos.local</code> and set your callsign, grid and time zone.</li>
+    </ol>
+    <div class="tr" lang="tr">
+      <ol>
+        <li>Kart <b>EFOS-Setup</b> adlı kendi ağını açar. Bu ağa bağlanıp ekranda yazan adresi açın.</li>
+        <li>Ağınızı seçip parolasını girin. Kart yeniden başlayıp ağınıza katılır.</li>
+        <li><code>http://efos.local</code> adresini açıp çağrı işaretinizi, grid'inizi ve saat diliminizi girin.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. Connect the QMX</h2>
+    <ol>
+      <li>Connect a USB hub to the board's <b>USB</b> port, and the QMX to the hub.</li>
+      <li>Switch the QMX off and on. This is needed after every restart of the board.</li>
+    </ol>
+    <p>Later updates also work over Wi-Fi: download <code>efos-…-app.bin</code> from
+      <a href="https://github.com/sozden/EFOS/releases/latest">Releases</a> and upload it at <code>http://efos.local</code>.</p>
+    <div class="tr" lang="tr">
+      <ol>
+        <li>Kartın <b>USB</b> girişine bir USB hub, hub'a da QMX'i bağlayın.</li>
+        <li>QMX'i kapatıp açın. Kart her yeniden başladığında bu gerekir.</li>
+      </ol>
+      <p>Sonraki güncellemeler Wi-Fi ile de yapılabilir: <a href="https://github.com/sozden/EFOS/releases/latest">sürüm sayfasından</a>
+        <code>efos-…-app.bin</code> dosyasını indirip <code>http://efos.local</code> sayfasından yükleyin.</p>
+    </div>
+  </section>
+
+  <footer>
+    <a href="https://github.com/sozden/EFOS">Source and documentation</a> · GPL-3.0 · TA4SO · Installer: ESP Web Tools (Apache-2.0)
+  </footer>
+</main>
+<script>
+  fetch('manifest.json').then(r => r.json()).then(m => { document.getElementById('ver').textContent = 'Version ' + m.version; }).catch(() => {});
+</script>
+</body>
+</html>

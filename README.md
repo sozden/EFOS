@@ -55,6 +55,12 @@ upload files and install firmware. Do not expose the board to the internet.
 
 ## Installing
 
+### From the browser (easiest)
+
+Open **https://sozden.github.io/EFOS/** in Chrome, Edge or Opera on a computer, connect the
+board's **UART** USB-C port and press **Install EFOS**. If it does not connect, hold BOOT,
+press RESET, release BOOT and try again.
+
 ### Ready-made firmware
 
 Download `efos-<version>.bin` from [Releases](../../releases) and write it at address 0

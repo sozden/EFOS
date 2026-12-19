@@ -1,0 +1,28 @@
+{
+    "name":  "EFOS",
+    "version":  "0.13.1",
+    "new_install_prompt_erase":  true,
+    "builds":  [
+                   {
+                       "chipFamily":  "ESP32-S3",
+                       "parts":  [
+                                     {
+                                         "path":  "firmware/bootloader.bin",
+                                         "offset":  0
+                                     },
+                                     {
+                                         "path":  "firmware/partitions.bin",
+                                         "offset":  32768
+                                     },
+                                     {
+                                         "path":  "firmware/otadata.bin",
+                                         "offset":  102400
+                                     },
+                                     {
+                                         "path":  "firmware/efos-0.13.1-app.bin",
+                                         "offset":  131072
+                                     }
+                                 ]
+                   }
+               ]
+}
