@@ -175,10 +175,14 @@ impl App for Settings {
             kv(s, x, w, NET.y + 88 + o, "Status", mode);
             kv(s, x, w, NET.y + 118 + o, "Address", &net.ip);
             let hint = match net.mode {
+                NetMode::SetupAp if net.fail.is_some() => {
+                    let (n, why) = net.fail.as_ref().unwrap();
+                    format!("{n}: {why}")
+                }
                 NetMode::SetupAp => format!("Join \"{}\" and open http://{}/", net.ssid, net.ip),
                 _ => format!("Change it from a browser: http://{}/", net.ip),
             };
-            gfx::text(s, &F_R14, x, NET.y + 152 + o, &gfx::fit(&F_R14, &hint, w), c::DIM);
+            gfx::text(s, &F_R14, x, NET.y + 152 + o, &gfx::fit(&F_R14, &hint, w), if net.fail.is_some() { c::AMBER } else { c::DIM });
         });
 
         // Saat dilimi

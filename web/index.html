@@ -60,16 +60,23 @@
 
   <section>
     <h2>WI-FI</h2>
+    <div class="msg" id="wstate"></div>
     <div class="row">
-      <div><label>Network</label><select id="ssid"></select></div>
-      <div><label>Password</label><input id="pass" type="password"></div>
+      <div><label for="ssid">Network (2.4 GHz only)</label><select id="ssid" onchange="other()"></select>
+        <input id="ssid2" maxlength="32" placeholder="Network name" aria-label="Network name" autocapitalize="none" autocorrect="off" style="display:none;margin-top:8px"></div>
+      <div><label for="pass">Password</label><input id="pass" type="password" maxlength="64" autocapitalize="none" autocorrect="off">
+        <label><input type="checkbox" style="width:auto" onchange="$('pass').type = this.checked ? 'text' : 'password'"> Show password</label></div>
     </div>
-    <button onclick="saveWifi()">Save and restart</button>
-    <div class="row" style="margin-top:12px">
-      <div><label>Fixed address: last number on this /24 network (empty = DHCP)</label><input id="iphost" type="number" min="0" max="254"></div>
-      <div style="flex:0 0 auto;align-self:end"><button class="ghost" onclick="saveIpHost()">Save and restart</button></div>
-    </div>
+    <button onclick="saveWifi()">Save Wi-Fi and restart</button>
     <div class="msg" id="wmsg"></div>
+  </section>
+
+  <section id="fixed" style="display:none">
+    <h2>FIXED ADDRESS (OPTIONAL)</h2>
+    <label for="iphost">Last number of the address on this /24 network (empty = automatic, DHCP)</label>
+    <input id="iphost" type="number" min="0" max="254">
+    <button class="ghost" onclick="saveIpHost()">Save address and restart</button>
+    <div class="msg" id="imsg"></div>
   </section>
 
   <section>
@@ -89,6 +96,7 @@ async function j(url, opt) { const r = await fetch(url, opt); const d = await r.
 async function status() {
   const s = await j('/api/status');
   $('ver').textContent = 'EFOS ' + s.version;
+  $('fixed').style.display = s.setup ? 'none' : '';
   const up = s.uptime, h = Math.floor(up/3600), m = Math.floor(up/60)%60;
   const rows = [['Network', s.setup ? 'setup access point' : s.ssid], ['Address', s.ip], ['Signal', s.rssi + ' dBm'],
     ['Uptime', h + ' h ' + m + ' min'], ['SD card', s.sd ? s.sd.name + ' · ' + human(s.free ?? s.sd.free) + ' free of ' + human(s.sd.total) : 'not mounted']];
@@ -138,15 +146,26 @@ async function saveStation() {
 async function saveIpHost() {
   const h = parseInt($('iphost').value || '0');
   try { await j('/api/iphost', { method: 'POST', body: JSON.stringify({ host: h }) });
-    $('wmsg').textContent = h ? 'Saved. Restarting; the board will use address .' + h + ' on this network.' : 'Saved. Restarting with DHCP.'; } catch (e) { $('wmsg').textContent = e.message; }
+    $('imsg').textContent = h ? 'Saved. Restarting; the board will use address .' + h + ' on this network.' : 'Saved. Restarting with DHCP.'; } catch (e) { $('imsg').textContent = e.message; }
 }
+const OTHER = '\n';
+function other() { $('ssid2').style.display = $('ssid').value === OTHER ? '' : 'none'; }
 async function saveWifi() {
-  try { await j('/api/wifi', { method: 'POST', body: JSON.stringify({ ssid: $('ssid').value, pass: $('pass').value }) });
-    $('wmsg').textContent = 'Saved. The device is restarting and will join the network.'; } catch (e) { $('wmsg').textContent = e.message; }
+  const ssid = $('ssid').value === OTHER ? $('ssid2').value : $('ssid').value;
+  if (!ssid) { $('wmsg').textContent = 'Choose a network first.'; return; }
+  if (!$('pass').value && !confirm('No password entered. Is "' + ssid + '" an open network?')) return;
+  try { await j('/api/wifi', { method: 'POST', body: JSON.stringify({ ssid, pass: $('pass').value }) });
+    $('wmsg').textContent = 'Saved. The board is restarting to join "' + ssid + '". If "EFOS-Setup" appears again, it could not connect: the reason is shown here and on the Settings screen.'; } catch (e) { $('wmsg').textContent = e.message; }
 }
 async function nets() {
-  const d = await j('/api/wifi');
-  $('ssid').innerHTML = d.networks.map(n => '<option>' + esc(n) + '</option>').join('');
+  let d = { networks: [] };
+  try { d = await j('/api/wifi'); } catch (e) { $('wmsg').textContent = 'Network list: ' + e.message; }
+  const sel = $('ssid');
+  sel.replaceChildren(new Option('Choose…', ''), ...d.networks.map(n => new Option(n, n)), new Option('Other network…', OTHER));
+  if (d.networks.includes(d.saved)) sel.value = d.saved;
+  else if (d.saved) { sel.value = OTHER; $('ssid2').value = d.saved; }
+  other();
+  $('wstate').textContent = d.fail ? 'Could not join "' + d.saved + '": ' + d.fail : '';
 }
 function shot() { $('shot').src = '/api/screen.bmp?' + Date.now(); }
 async function restart() { if (confirm('Restart the device?')) { await fetch('/api/restart', { method: 'POST' }); } }

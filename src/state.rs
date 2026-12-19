@@ -18,6 +18,8 @@ pub struct Net {
     pub mode: NetMode,
     pub ssid: String,
     pub ip: String,
+    /// Kurulum modunda: bağlanılamayan kayıtlı ağ ve nedeni
+    pub fail: Option<(String, String)>,
 }
 
 #[derive(Clone, Default, Debug)]

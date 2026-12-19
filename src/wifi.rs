@@ -1,6 +1,6 @@
 //! Wi-Fi: kayıtlı ağa bağlanma, bağlanamazsa kurulum erişim noktası.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::wifi::{
-    AccessPointConfiguration, AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi,
+    AccessPointConfiguration, AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi, WifiEvent,
 };
 use log::{info, warn};
 
@@ -69,6 +69,21 @@ pub fn scanned() -> &'static Mutex<Vec<String>> {
     S.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+/// Son bağlantı kopma/ret nedeni (wifi_err_reason_t), 0 = yok
+static REASON: AtomicU16 = AtomicU16::new(0);
+
+/// Kayıtlı ağa neden bağlanılamadığı (Ayarlar ekranı ve web sayfası gösterir).
+/// Kodlar kesin teşhis değildir: yanlış şifre de zayıf sinyal de 15/204 verebilir.
+fn reason_text(reason: u16) -> &'static str {
+    match reason {
+        2 | 15 | 202 | 204 => "Check the password",
+        201 | 212 => "Network not found (2.4 GHz only)",
+        210 | 211 => "Security type not supported",
+        0 => "No address from router",
+        _ => "Could not connect",
+    }
+}
+
 pub type Wifi = BlockingWifi<EspWifi<'static>>;
 
 pub fn start(
@@ -79,6 +94,17 @@ pub fn start(
     fixed_host: u8,
     shared: &Shared,
 ) -> Result<Wifi> {
+    // Ret nedenini sakla; abonelik program boyunca yaşar
+    match sysloop.subscribe::<WifiEvent, _>(|e| {
+        if let WifiEvent::StaDisconnected(d) = e {
+            REASON.store(d.reason(), Ordering::Relaxed);
+            warn!("Wi-Fi bağlantısı yok, neden kodu {}", d.reason());
+        }
+    }) {
+        Ok(s) => core::mem::forget(s),
+        Err(e) => warn!("Wi-Fi olayları izlenemiyor: {e}"),
+    }
+
     let mut wifi = BlockingWifi::wrap(EspWifi::new(modem, sysloop.clone(), Some(nvs))?, sysloop)?;
 
     // Önce tarama yap (hem kurulum sayfası için hem de bağlantı için)
@@ -122,6 +148,7 @@ pub fn start(
         wifi.set_configuration(&Configuration::Client(cfg))?;
         for attempt in 1..=3 {
             info!("'{ssid}' ağına bağlanılıyor ({attempt}/3)");
+            REASON.store(0, Ordering::Relaxed);
             if wifi.connect().is_ok() && wifi.wait_netif_up().is_ok() {
                 let ip = wifi.wifi().sta_netif().get_ip_info()?.ip;
                 info!("Bağlandı, DHCP adresi: {ip}");
@@ -132,9 +159,13 @@ pub fn start(
                 info!("Wi-Fi güç tasarrufu kapatıldı ({ps})");
                 let mut net = shared.net.lock().unwrap();
                 net.mode = NetMode::Station;
+                net.fail = None;
                 net.ip = ip.to_string();
                 return Ok(wifi);
             }
+            // Ayrılmadan önce nedeni al (kapatma da kopma olayı üretir)
+            let r = REASON.load(Ordering::Relaxed);
+            shared.net.lock().unwrap().fail = Some((ssid.clone(), format!("{} (code {r})", reason_text(r))));
             std::thread::sleep(Duration::from_secs(2));
         }
         warn!("Kayıtlı ağa bağlanılamadı, kurulum moduna geçiliyor");

@@ -230,9 +230,14 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
         ok(req)
     })?;
 
-    server.fn_handler("/api/wifi", Method::Get, move |req| -> Result<()> {
-        let list = wifi::scanned().lock().unwrap().clone();
-        send_json(req, 200, &json!({ "networks": list }))
+    server.fn_handler("/api/wifi", Method::Get, {
+        let (sh, st) = (shared.clone(), storage.clone());
+        move |req| -> Result<()> {
+            let list = wifi::scanned().lock().unwrap().clone();
+            let fail = sh.net.lock().unwrap().fail.clone();
+            let saved = st.wifi().map(|w| w.0);
+            send_json(req, 200, &json!({ "networks": list, "saved": saved, "fail": fail.map(|f| f.1) }))
+        }
     })?;
 
     {
@@ -245,6 +250,9 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
             };
             if form.ssid.is_empty() || form.ssid.len() > 32 || form.pass.len() > 64 {
                 return bad(req, "network name must be 1-32 characters, password at most 64");
+            }
+            if (1..8).contains(&form.pass.len()) {
+                return bad(req, "Wi-Fi passwords have at least 8 characters");
             }
             st.set_wifi(&form.ssid, &form.pass)?;
             info!("Wi-Fi ayarı kaydedildi: {}", form.ssid);
