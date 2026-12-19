@@ -318,7 +318,7 @@ impl Shell {
         if sig != self.sig_clock {
             self.sig_clock = sig;
             let base = &self.base.as_ref().expect("ana ekran katmanı yok").layer;
-            self.strip_top.draw(fb, |s| {
+            self.strip_top.draw_over(fb, |s| {
                 gfx::copy_rect(s, base, CLOCK_R.x, CLOCK_R.y, CLOCK_R.w, CLOCK_R.h);
                 let bl = 52 + F_N64.top as i32;
                 let x = gfx::text(s, &F_N64, 40, bl, &clock, HOME_FG);
@@ -345,7 +345,7 @@ impl Shell {
         if sig != self.sig_info {
             self.sig_info = sig;
             let base = &self.base.as_ref().expect("ana ekran katmanı yok").layer;
-            self.strip_top.draw(fb, |s| {
+            self.strip_top.draw_over(fb, |s| {
                 gfx::copy_rect(s, base, INFO_R.x, INFO_R.y, INFO_R.w, INFO_R.h);
                 gfx::text_r(s, &F_B18, 760, 76, &l1, HOME_FG);
                 gfx::text_r(s, &F_R16, 760, 100, &l2, HOME_MU);
@@ -376,7 +376,7 @@ impl Shell {
             let base = &self.base.as_ref().expect("ana ekran katmanı yok").layer;
             let online = net.mode == NetMode::Station;
             let sd_ok = sd::mounted();
-            self.strip_top.draw(fb, |s| {
+            self.strip_top.draw_over(fb, |s| {
                 gfx::copy_rect(s, base, 0, 0, W as i32, BAR_H);
                 // Sağdan sola: ağ adı, Wi-Fi simgesi, SD çipi, USB çipi
                 let mut x = 784;

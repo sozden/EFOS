@@ -245,6 +245,16 @@ impl Strip {
         fb.buf[o..o + h * W].copy_from_slice(&self.layer.buf);
     }
 
+    /// `draw` gibi, ama ekrandaki içeriğin üstüne çizer: işlevin dokunmadığı yerler kalır
+    /// (ana ekranın üst şeridi saat, bilgi ve durumu ayrı ayrı günceller).
+    pub fn draw_over(&mut self, fb: &mut Framebuffer, f: impl FnOnce(&mut Framebuffer)) {
+        let h = self.layer.h;
+        let o = self.y0 as usize * W;
+        self.layer.buf.copy_from_slice(&fb.buf[o..o + h * W]);
+        f(&mut self.layer);
+        fb.buf[o..o + h * W].copy_from_slice(&self.layer.buf);
+    }
+
     /// Yalnız ekranın y..y+h satırlarını (tam genişlik) yeniden çizer; işlev y kaymasını alır.
     /// Tam ekran çizimi PSRAM'de ~2 MB taşır; küçük değişiklikler için bu kullanılır.
     pub fn rows(&mut self, fb: &mut Framebuffer, y: i32, h: i32, f: impl FnOnce(&mut Framebuffer, i32)) {

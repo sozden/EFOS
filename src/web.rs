@@ -163,6 +163,8 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
                     "setup": net.mode == NetMode::SetupAp,
                     "rssi": sh.rssi.load(Ordering::Relaxed),
                     "uptime": up,
+                    // esp_reset_reason: 1 güç, 3 yazılım, 4 çökme, 5-7 izleme köpeği, 9 düşük gerilim
+                    "reset": unsafe { esp_idf_svc::sys::esp_reset_reason() } as u32,
                     "tz": sh.tz_min.load(Ordering::Relaxed),
                     "call": *sh.call.lock().unwrap(),
                     "grid": *sh.grid.lock().unwrap(),

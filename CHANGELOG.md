@@ -15,6 +15,7 @@
 - Smaller firmware (3.85 MB → 3.38 MB): ESP-IDF built for size, LTO for Rust, the FT8
   self-test recording moved to the SD card (`/efos/ft8_test.wav`).
 - `/api/diag`: free memory and per-task CPU and stack use.
+- `/api/status`: `reset`, the reason for the last restart.
 
 ## 0.13.0 — first public release
 
