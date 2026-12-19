@@ -18,6 +18,8 @@ const TXC: Rect = Rect::new(12, HEADER + 286, 776, 138);
 /// (20 m gürültüde ham 54-60 ≈ S6-S7); kesin kalibrasyon değil.
 const SM_S9: f32 = 73.0;
 const SM_DB_PER_S: f32 = 6.0;
+/// S-metre çubuğunun parça sayısı
+const SEGS: i32 = 50;
 
 /// Ham SM → çubuk konumu 0..1 (S9 = 0.6, S9+40 = 1)
 fn sm_pos(raw: f32) -> f32 {
@@ -35,8 +37,8 @@ pub struct Meters {
     /// Ekranda gösterilen S değeri (yumuşatılmış)
     sm_shown: f32,
     last_draw: Instant,
-    /// Son çizilen içerik: aynıysa yeniden çizilmez
-    shown: String,
+    /// Üç kartın son çizilen içeriği: aynıysa yeniden çizilmez
+    shown: [String; 3],
 }
 
 impl Meters {
@@ -46,7 +48,7 @@ impl Meters {
             gen: u32::MAX,
             sm_shown: 0.0,
             last_draw: Instant::now(),
-            shown: String::new(),
+            shown: Default::default(),
         }
     }
 
@@ -55,22 +57,20 @@ impl Meters {
         let sm = st.smeter.map(|v| sm_pos(v as f32)).unwrap_or(0.0);
         self.sm_shown = if sm > self.sm_shown { sm } else { self.sm_shown * 0.7 + sm * 0.3 };
         let smv = self.sm_shown;
-        // Görünen değerler değişmediyse çizme (tam ekran çizimi pahalı)
-        let sig = format!(
-            "{} {:?} {} {:?} {} {:?} {:?} {}",
-            st.connected, st.freq, st.mode, st.smeter, st.tx, st.power, st.swr, (smv * 50.0).round() as i32
-        );
-        if sig == self.shown {
-            return;
-        }
-        self.shown = sig;
-        self.strip.draw(fb, |f| {
-            let o = -HEADER;
-            super::clear_area(f, o);
-            let r = |r: Rect| Rect::new(r.x, r.y + o, r.w, r.h);
+        // Her kart yalnız içeriği değişince çizilir (tam ekran çizimi pahalı)
+        let sigs = [
+            format!("{} {:?} {}", st.connected, st.freq, st.mode),
+            format!("{} {:?} {}", st.connected, st.smeter, (smv * SEGS as f32).round() as i32),
+            format!("{} {} {:?} {:?}", st.connected, st.tx, st.power.filter(|_| st.tx), st.swr.filter(|_| st.tx)),
+        ];
+        let dirty: [bool; 3] = std::array::from_fn(|i| sigs[i] != self.shown[i]);
+        self.shown = sigs;
+        let r = |r: Rect, o: i32| Rect::new(r.x, r.y + o, r.w, r.h);
 
+        if dirty[0] {
+            self.strip.rows(fb, FREQ.y, FREQ.h, |f, o| {
             // --- Frekans ---
-            super::card(f, r(FREQ), "FREQUENCY");
+            super::card(f, r(FREQ, o), "FREQUENCY");
             if !st.connected {
                 gfx::text(f, &F_B22, FREQ.x + 20, FREQ.y + 70 + o, "QMX not connected", c::AMBER);
                 gfx::text(f, &F_R16, FREQ.x + 20, FREQ.y + 100 + o,
@@ -93,11 +93,15 @@ impl Meters {
                 }
             }
 
+            });
+        }
+        if dirty[1] {
+            self.strip.rows(fb, SM.y, SM.h, |f, o| {
             // --- S-metre ---
-            super::card(f, r(SM), "SIGNAL");
+            super::card(f, r(SM, o), "SIGNAL");
             let (bx, by, bw, bh) = (SM.x + 20, SM.y + 56 + o, SM.w - 200, 26);
             // Ölçek: S1..S9 çubuğun %60'ı, +10..+40 kalan %40'ı
-            let segs = 50;
+            let segs = SEGS;
             let sw = bw / segs;
             let lit = (smv * segs as f32).round() as i32;
             for s in 0..segs {
@@ -121,8 +125,12 @@ impl Meters {
             gfx::text_c(f, &F_B28, SM.x + SM.w - 90, SM.y + 76 + o, &big, c::TX);
             gfx::text_c(f, &F_R14, SM.x + SM.w - 90, SM.y + 104 + o, &small, c::DIM);
 
+            });
+        }
+        if dirty[2] {
+            self.strip.rows(fb, TXC.y, TXC.h, |f, o| {
             // --- Gönderme ---
-            super::card(f, r(TXC), "TRANSMIT");
+            super::card(f, r(TXC, o), "TRANSMIT");
             let (label, col) = if st.tx { ("TX", c::RED) } else { ("RX", c::GREEN) };
             gfx::rrect(f, TXC.x + TXC.w - 96, TXC.y + 12 + o, 76, 34, 17, if st.connected { col } else { c::CARD2 });
             gfx::text_c(f, &F_B18, TXC.x + TXC.w - 58, TXC.y + 36 + o, label, c::BG);
@@ -134,7 +142,8 @@ impl Meters {
             if !st.tx {
                 gfx::text_r(f, &F_R14, TXC.x + TXC.w - 116, TXC.y + 36 + o, "power and SWR appear while the QMX transmits", c::DIM);
             }
-        });
+            });
+        }
     }
 }
 
@@ -164,6 +173,7 @@ fn s_units(p: f32) -> String {
 impl App for Meters {
     fn enter(&mut self, fb: &mut Framebuffer, _cx: &Ctx) {
         qmx::set_fast(true);
+        super::clear(fb);
         self.draw(fb);
     }
 

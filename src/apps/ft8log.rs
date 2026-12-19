@@ -42,7 +42,6 @@ impl Ft8Log {
         let (cq_only, pressed, call) = (self.cq_only, self.pressed, self.call.clone());
         self.strip.draw(fb, |s| {
             let o = -HEADER;
-            super::clear_area(s, o);
             // --- Durum şeridi ---
             gfx::rrect(s, 12, TOP_Y + o, 616, 42, 10, c::CARD);
             let (line, col) = if !q.connected {

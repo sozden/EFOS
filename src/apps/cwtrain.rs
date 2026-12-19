@@ -203,7 +203,6 @@ impl CwTrainer {
         let group_text = self.group_text.clone();
         self.strip.draw(fb, |f| {
             let o = -HEADER;
-            super::clear_area(f, o);
             let pbg = |h: Hit| if pressed == Some(h) { gfx::rgb(0x33415a) } else { c::CARD2 };
 
             // --- Ayarlar ---

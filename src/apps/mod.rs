@@ -148,11 +148,6 @@ pub fn clear(fb: &mut Framebuffer) {
     gfx::fill(fb, 0, HEADER, W as i32, fb.h as i32 - HEADER, c::BG);
 }
 
-/// Şerit içinde (y kayması `o`) uygulama alanını temizler
-pub fn clear_area(fb: &mut Framebuffer, o: i32) {
-    gfx::fill(fb, 0, HEADER + o, W as i32, 480 - HEADER, c::BG);
-}
-
 /// Başlıklı kart çerçevesi
 pub fn card(fb: &mut Framebuffer, r: Rect, title: &str) {
     gfx::rrect(fb, r.x, r.y, r.w, r.h, 12, c::CARD);
@@ -240,14 +235,24 @@ impl Strip {
         Some(Self { y0, layer: Framebuffer { buf: a, h }, rest })
     }
 
-    /// Şeridi ekrandaki yerinden doldurur (zemin kopyası), çizdirir, geri yazar.
+    /// Şeridi zemin rengiyle temizler, çizdirir, ekrana yazar (şeridin tamamı).
     /// Çizim işlevi şeridin kendi koordinatlarıyla (y - y0) çalışır.
     pub fn draw(&mut self, fb: &mut Framebuffer, f: impl FnOnce(&mut Framebuffer)) {
         let h = self.layer.h;
         let o = self.y0 as usize * W;
-        self.layer.buf.copy_from_slice(&fb.buf[o..o + h * W]);
+        self.layer.buf.fill(c::BG);
         f(&mut self.layer);
         fb.buf[o..o + h * W].copy_from_slice(&self.layer.buf);
+    }
+
+    /// Yalnız ekranın y..y+h satırlarını (tam genişlik) yeniden çizer; işlev y kaymasını alır.
+    /// Tam ekran çizimi PSRAM'de ~2 MB taşır; küçük değişiklikler için bu kullanılır.
+    pub fn rows(&mut self, fb: &mut Framebuffer, y: i32, h: i32, f: impl FnOnce(&mut Framebuffer, i32)) {
+        let n = h as usize * W;
+        let o = y as usize * W;
+        self.layer.buf[..n].fill(c::BG);
+        f(&mut self.layer, -y);
+        fb.buf[o..o + n].copy_from_slice(&self.layer.buf[..n]);
     }
 
     /// Bir bölgeyi şerit içinde, zemini `bg` ile boyayıp yeniden çizer

@@ -61,7 +61,6 @@ impl DxApp {
         let (band, pressed) = (self.band, self.pressed);
         self.strip.draw(fb, |s| {
             let o = -HEADER;
-            super::clear_area(s, o);
             // Bant tuşları
             for (i, b) in BANDS.iter().enumerate() {
                 let r = band_rect(i);

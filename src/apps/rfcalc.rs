@@ -269,7 +269,6 @@ impl RfCalc {
             self.fields.iter().map(|f| (f.label.to_string(), f.unit.to_string(), f.text.clone())).collect();
         self.strip.draw(fb, |s| {
             let o = -HEADER;
-            super::clear_area(s, o);
             // Hesap seçimi
             for (i, t) in TABS.iter().enumerate() {
                 let r = tab_rect(i);

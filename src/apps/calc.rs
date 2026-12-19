@@ -250,7 +250,6 @@ impl Calc {
         let hist = &self.history;
         self.strip.draw(fb, |s| {
             let o = -HEADER;
-            super::clear_area(s, o);
             // Gösterge
             let d = DISP;
             gfx::rrect(s, d.x, d.y + o, d.w, d.h, 14, c::CARD);

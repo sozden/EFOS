@@ -250,7 +250,6 @@ impl Prop {
         };
         self.strip.draw(fb, |s| {
             let o = -HEADER;
-            super::clear_area(s, o);
             for (r, t) in [(L, "SOLAR"), (HF, "HF BANDS"), (VHF, "VHF")] {
                 super::card(s, Rect::new(r.x, r.y + o, r.w, r.h), t);
             }
