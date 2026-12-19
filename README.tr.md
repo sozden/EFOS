@@ -111,6 +111,9 @@ kısa bir yol ister; `target-dir` değerini kendi bilgisayarınıza göre deği�
 EFOS'taki panadapterin geldiği QMXPan projesini deneyen TA2GY Cem Karagöz ve
 TA7MVL Mevlüt Zengin'e teşekkürler.
 
+0.13.3'te düzeltilen Wi-Fi kurulum sorununu bildiren ve nedeninin bulunmasına yardım eden
+TA3LEO Alper Bektaş'a teşekkürler.
+
 ## Lisans
 
 GNU Genel Kamu Lisansı v3.0 ya da sonrası — [LICENSE](LICENSE) dosyasına bakın.

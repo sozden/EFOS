@@ -116,6 +116,9 @@ a short path; change `target-dir` for your machine.
 To TA2GY Cem Karagöz and TA7MVL Mevlüt Zengin, who tested QMXPan, the project the
 panadapter in EFOS comes from.
 
+To TA3LEO Alper Bektaş, who reported the Wi-Fi setup problem fixed in 0.13.3 and helped
+track it down.
+
 ## License
 
 GNU General Public License v3.0 or later — see [LICENSE](LICENSE).
