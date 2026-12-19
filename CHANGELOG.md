@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.2 (unreleased)
+## 0.13.2
 
 - Radio: a new installation now starts with the 25 preset stations; before, only 4 were built in.
 
