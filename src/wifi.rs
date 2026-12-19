@@ -110,8 +110,17 @@ pub fn start(
     // Önce tarama yap (hem kurulum sayfası için hem de bağlantı için)
     wifi.set_configuration(&Configuration::Client(ClientConfiguration::default()))?;
     wifi.start()?;
+    // Kayıtlı ağın taramadaki hali (güvenlik türü, güç): hata iletisinde gösterilir
+    let mut seen = "not seen".to_string();
     match wifi.scan() {
         Ok(aps) => {
+            if let Some((ssid, _)) = &creds {
+                let best = aps.iter().filter(|a| a.ssid.as_str() == ssid).max_by_key(|a| a.signal_strength);
+                if let Some(a) = best {
+                    let auth = a.auth_method.map_or("unknown security".into(), |m| format!("{m:?}").replace("Personal", ""));
+                    seen = format!("{auth}, {} dBm", a.signal_strength);
+                }
+            }
             // Kanal doluluğu tanısı: her ağın kanalı ve gücü
             let mut by_ch = [0u8; 15];
             for a in aps.iter() {
@@ -141,7 +150,8 @@ pub fn start(
             auth_method: if pass.is_empty() {
                 AuthMethod::None
             } else {
-                AuthMethod::WPA2Personal
+                // En düşük kabul edilen tür: eski modemler yalnız WPA sunabiliyor
+                AuthMethod::WPA
             },
             ..Default::default()
         };
@@ -165,7 +175,7 @@ pub fn start(
             }
             // Ayrılmadan önce nedeni al (kapatma da kopma olayı üretir)
             let r = REASON.load(Ordering::Relaxed);
-            shared.net.lock().unwrap().fail = Some((ssid.clone(), format!("{} (code {r})", reason_text(r))));
+            shared.net.lock().unwrap().fail = Some((ssid.clone(), format!("{} ({r}, {seen})", reason_text(r))));
             std::thread::sleep(Duration::from_secs(2));
         }
         warn!("Kayıtlı ağa bağlanılamadı, kurulum moduna geçiliyor");

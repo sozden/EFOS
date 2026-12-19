@@ -4,6 +4,7 @@
 
 - Wi-Fi setup: if the board cannot join your network, the Settings screen and the web page now show why.
 - Wi-Fi setup: the page had two "Save and restart" buttons, and the second one discarded the typed Wi-Fi password. The fixed address now has its own section, hidden during setup.
+- Wi-Fi: older routers that offer only WPA security are accepted; before, they were refused.
 - Wi-Fi setup: hidden networks can be typed in, the password can be shown, and the page warns when no network or password was entered.
 
 ## 0.13.2

@@ -67,7 +67,7 @@
       <div><label for="pass">Password</label><input id="pass" type="password" maxlength="64" autocapitalize="none" autocorrect="off">
         <label><input type="checkbox" style="width:auto" onchange="$('pass').type = this.checked ? 'text' : 'password'"> Show password</label></div>
     </div>
-    <button onclick="saveWifi()">Save Wi-Fi and restart</button>
+    <button id="wbtn" onclick="saveWifi()">Save Wi-Fi and restart</button>
     <div class="msg" id="wmsg"></div>
   </section>
 
@@ -154,8 +154,10 @@ async function saveWifi() {
   const ssid = $('ssid').value === OTHER ? $('ssid2').value : $('ssid').value;
   if (!ssid) { $('wmsg').textContent = 'Choose a network first.'; return; }
   if (!$('pass').value && !confirm('No password entered. Is "' + ssid + '" an open network?')) return;
+  $('wbtn').disabled = true; $('wmsg').textContent = 'Saving…';
   try { await j('/api/wifi', { method: 'POST', body: JSON.stringify({ ssid, pass: $('pass').value }) });
-    $('wmsg').textContent = 'Saved. The board is restarting to join "' + ssid + '". If "EFOS-Setup" appears again, it could not connect: the reason is shown here and on the Settings screen.'; } catch (e) { $('wmsg').textContent = e.message; }
+    $('wmsg').textContent = 'Saved. The board is restarting to join "' + ssid + '". If "EFOS-Setup" appears again, it could not connect: the reason is shown here and on the Settings screen.'; }
+  catch (e) { $('wmsg').textContent = e instanceof TypeError ? 'No answer from the board. It may already be restarting: wait 30 seconds and look at its screen.' : e.message; $('wbtn').disabled = false; }
 }
 async function nets() {
   let d = { networks: [] };

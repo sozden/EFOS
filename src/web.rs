@@ -256,9 +256,10 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
             }
             st.set_wifi(&form.ssid, &form.pass)?;
             info!("Wi-Fi ayarı kaydedildi: {}", form.ssid);
-            ok(req)?;
+            // Yanıt yolda kaybolsa da kayıt yapıldı: yeniden başlatma atlanmasın
+            let r = ok(req);
             restart_later();
-            Ok(())
+            r
         })?;
     }
 
@@ -273,9 +274,10 @@ pub fn start(shared: Arc<Shared>, storage: Arc<Storage>, remote: Sender<Remote>)
             };
             st.set_u32(wifi::K_IP_HOST, h as u32);
             info!("Sabit adres son baytı: {h}");
-            ok(req)?;
+            // Yanıt yolda kaybolsa da kayıt yapıldı: yeniden başlatma atlanmasın
+            let r = ok(req);
             restart_later();
-            Ok(())
+            r
         })?;
     }
 
